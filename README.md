@@ -1,0 +1,163 @@
+# Sarathi (सारथी) - Autonomous Systems Co-Pilot
+
+Sarathi is an autonomous terminal-based technical systems co-pilot, engineer, and command-line companion. Built for developers and systems operators, Sarathi blends local small language models (via llama-server or ollama) with high-capability cloud providers (OpenRouter, Groq, Google Gemini, xAI Grok, OpenAI), dynamic Model Context Protocol (MCP) servers, persistent full-text memory (SQLite FTS5), and live RAG vector search.
+
+---
+
+## Key Capabilities
+
+- **Intelligent TUI & Status Badge**: Built with Rich & prompt_toolkit. Displays real-time uptime, token usage, dynamic context fill gauge, and active provider badge.
+- **Dynamic Interactive Model Selector (/model)**:
+  - Up/Down arrow key and PageUp/PageDown navigation with real-time fuzzy/keyword search.
+  - One-tap selection with Enter or Spacebar.
+  - Supports 460+ OpenRouter models (including DeepSeek R1, DeepSeek V3, Claude 3.5, Gemini 2.0, Qwen 2.5 Coder, and free models), Groq, Google Gemini, xAI Grok, OpenAI, Local llama-server, and Ollama tunnels.
+  - Interactive API key setup: prompts and securely persists missing API keys to config.yaml on first use.
+- **Dynamic Tool Calling & Auto-Alias Parsing**:
+  - Automatically loads and formats tool calling prompts for local and cloud models.
+  - Robust Pydantic argument resolution with fuzzy alias mapping (e.g. ile_path, path, ilepath, ilename).
+- **Full-Text Persistent Memory (/memory)**:
+  - SQLite FTS5 database storing indexed conversation turns and system facts.
+  - Curated markdown profiles in sarathi_memory/: SOUL.md (persona & core rules), USER.md (preferences), and MEMORY.md (persistent facts).
+- **Model Context Protocol (MCP) Support (/mcp)**:
+  - Connects to stdio MCP servers on-demand.
+  - Comes bundled with git_inspector (repo status, commit logs, branches) and system_monitor (CPU/RAM telemetry, disk usage).
+- **RAG & Drag-and-Drop File Ingestion (/ingest)**:
+  - Drag and drop documents (PDF, DOCX, TXT, MD, code) directly into the terminal prompt to vectorize into ChromaDB using FastEmbed embeddings.
+- **Custom Skills & Python Tools (/skills, /tools)**:
+  - Write and execute automated workflows and dynamic python tools saved directly to sarathi_memory/.
+- **Context Compaction & Session Reset (/compress, /new, /clear)**:
+  - Summarizes message history to reclaim context window tokens when approaching threshold limits.
+
+---
+
+## Directory Structure
+
+`
+Sarathi/
+├── sarathi.py                 # Main application CLI entrypoint
+├── config.yaml                # Sanitized template configuration (git-safe)
+├── SOUL.md                    # Core persona, system instructions, and boundaries
+├── requirements.txt           # Python package dependencies
+├── .gitignore                 # Configured git exclusions (keys, db, cache)
+├── sarathi_core/              # Core modular runtime engine
+│   ├── engine.py              # Central agent loop & tool orchestrator
+│   ├── menu.py                # Interactive terminal keyboard selector
+│   ├── model_catalog.py       # Catalog loader & OpenRouter models cache
+│   ├── commands.py            # Slash commands registry (/model, /mcp, etc.)
+│   ├── completer.py           # Tab-completion provider for prompt_toolkit
+│   ├── context_resolver.py    # System prompt builder & @-reference resolver
+│   ├── guardrail.py           # Path validation & write-protection guardrail
+│   ├── ingestion.py           # LangChain & ChromaDB vector ingestion
+│   ├── mcp_client.py          # Model Context Protocol stdio client
+│   ├── memory.py              # SQLite FTS5 full-text indexing engine
+│   ├── tool_parser.py         # Multi-format LLM tool call parser
+│   ├── tool_selector.py       # Intent-driven on-demand dynamic tool loader
+│   └── tools.py               # Built-in Pydantic system tools & file utils
+├── mcp_servers/               # Bundled MCP server implementations
+│   ├── git_inspector.py       # Git telemetry MCP server
+│   └── system_monitor.py      # System CPU/RAM/Disk telemetry MCP server
+└── sarathi_memory/            # Persistent storage (memory, skills, tools)
+    ├── MEMORY.md              # Long-term agent memory facts
+    ├── SOUL.md                # Working memory persona mirror
+    ├── USER.md                # User background & engineering preferences
+    ├── skills/                # User & agent defined procedural workflows
+    └── tools/                 # Dynamic runtime python tools
+`
+
+---
+
+## Quick Start
+
+### 1. Prerequisites
+- Python 3.10+ (tested on Python 3.10, 3.11, 3.12, 3.14)
+- A local LLM runner (e.g. llama-server, Ollama) OR an API key for OpenRouter, Groq, Gemini, or OpenAI.
+
+### 2. Setup Virtual Environment
+`ash
+# Clone the repository
+git clone https://github.com/your-username/sarathi.git
+cd sarathi
+
+# Create and activate virtual environment
+python -m venv .venv
+
+# Windows:
+.venv\Scripts\activate
+
+# Linux / macOS:
+source .venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+`
+
+### 3. Configuration
+Copy config.yaml to configure your endpoints and keys (or let Sarathi prompt you interactively on first launch):
+`yaml
+server:
+  active_provider: local
+  base_url: http://127.0.0.1:8080/v1
+  model_name: DeepSeek-Coder-V2-Lite-Instruct
+  ctx_size: 16384
+
+providers:
+  local:
+    base_url: http://127.0.0.1:8080/v1
+    model_name: DeepSeek-Coder-V2-Lite-Instruct
+    api_key: not-needed
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    model_name: meta-llama/llama-3.3-70b-instruct
+    api_key: OPENROUTER_API_KEY
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    model_name: llama-3.3-70b-versatile
+    api_key: GROQ_API_KEY
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    model_name: gemini-2.0-flash
+    api_key: GEMINI_API_KEY
+`
+
+> **Note**: Your active local configuration with real API keys can be saved to config.local.yaml, which is ignored by .gitignore.
+
+### 4. Launch Sarathi
+`ash
+python sarathi.py
+`
+
+---
+
+## CLI Slash Commands
+
+| Command | Description |
+|---|---|
+| /model | Open interactive TUI selector to search and switch models/providers on the fly |
+| /mcp list | Inspect active Model Context Protocol servers |
+| /mcp tools | Show all tools currently loaded via MCP |
+| /mcp connect <name> | Connect or reconnect an MCP server |
+| /memory [query] | Query SQLite FTS5 historical memory and inspect system facts |
+| /ingest <path> | Ingest a file or directory into the RAG vector store (or drag-and-drop) |
+| /cwd [path] | View or update safe working directory for guardrails |
+| /skills | List all saved procedural skills in sarathi_memory/skills |
+| /tools | List all registered system, custom, and MCP tools |
+| /compress | Compress conversation history into an executive summary to free tokens |
+| /new | Reset current conversation, clear context, and refresh screen |
+| /clear | Clear terminal screen while preserving history |
+| /help | Display command help reference |
+| /exit | Exit Sarathi |
+
+---
+
+## Security & Guardrails
+
+Sarathi operates with strict file and execution safety:
+- Any file modification via write_file or create_skill automatically generates a timestamped .bak snapshot in sarathi_memory/.backups/.
+- SarathiGuardrail enforces directory boundary verification, preventing arbitrary file operations outside the designated working directory.
+- Sensitive environment files, databases, and API keys are strictly excluded via .gitignore.
+
+---
+
+## License
+
+MIT License. Designed and engineered for pairing human expertise with autonomous systems assistance.

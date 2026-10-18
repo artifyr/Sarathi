@@ -1,0 +1,132 @@
+import os
+import re
+from pathlib import Path
+from typing import Tuple, List, Dict
+
+CONTEXT_FILES = [".sarathi.md", "AGENTS.md", "CLAUDE.md", "SOUL.md"]
+
+def load_project_context(working_dir: Path, memory_dir: Path) -> str:
+    """Discovers and auto-loads context files (.sarathi.md, AGENTS.md, CLAUDE.md, SOUL.md, MEMORY.md, USER.md)."""
+    collected = []
+    
+    # Check working directory for context files
+    for fname in CONTEXT_FILES:
+        target = working_dir / fname
+        if target.is_file():
+            try:
+                content = target.read_text(encoding="utf-8", errors="ignore").strip()
+                if content:
+                    collected.append(f"### [PROJECT CONTEXT: {fname}]\n{content}")
+            except Exception:
+                pass
+
+    # Check curated memory files in memory_dir
+    curated_files = ["MEMORY.md", "USER.md"]
+    for mname in curated_files:
+        mtarget = memory_dir / mname
+        if mtarget.is_file():
+            try:
+                mcontent = mtarget.read_text(encoding="utf-8", errors="ignore").strip()
+                if mcontent:
+                    collected.append(f"### [CURATED MEMORY: {mname}]\n{mcontent}")
+            except Exception:
+                pass
+
+    return "\n\n".join(collected)
+
+
+def resolve_inline_context_references(user_query: str, working_dir: Path, guardrail) -> Tuple[str, List[str]]:
+    """
+    Parses and expands inline context references:
+    - @file:<path> or @<file_path> (if file exists)
+    - @folder:<path>
+    - @diff (git diff in working directory)
+    Returns: (expanded_prompt_or_attachment_text, list_of_attached_sources)
+    """
+    attached_sections = []
+    attached_sources = []
+
+    # 1. Handle @diff
+    if "@diff" in user_query:
+        try:
+            import subprocess
+            diff_res = subprocess.run(
+                ["git", "diff"],
+                cwd=str(working_dir),
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            diff_out = diff_res.stdout.strip()
+            if not diff_out:
+                diff_out = "(No uncommitted changes detected in git repository)"
+            attached_sections.append(f"### [ATTACHED GIT DIFF]\n```diff\n{diff_out}\n```")
+            attached_sources.append("@diff")
+        except Exception as e:
+            attached_sections.append(f"### [ATTACHED GIT DIFF]\n(Failed to retrieve git diff: {e})")
+
+    # 2. Handle explicit @folder:<path> or @dir:<path>
+    folder_pattern = r"@(folder|dir):([^\s]+)"
+    for match in re.finditer(folder_pattern, user_query):
+        raw_path = match.group(2).strip("\"'")
+        try:
+            valid_path = guardrail.validate_path(raw_path)
+            if valid_path.is_dir():
+                entries = []
+                for root, dirs, files in os.walk(valid_path):
+                    # ignore git and venv
+                    dirs[:] = [d for d in dirs if d not in [".git", ".venv", "__pycache__"]]
+                    rel_root = os.path.relpath(root, valid_path)
+                    prefix = "" if rel_root == "." else f"{rel_root}/"
+                    for f in files:
+                        entries.append(f"{prefix}{f}")
+                entry_list = "\n".join(entries[:100])
+                attached_sections.append(f"### [ATTACHED FOLDER LISTING: {valid_path.name}]\n```\n{entry_list}\n```")
+                attached_sources.append(f"@folder:{raw_path}")
+        except Exception:
+            pass
+
+    # 3. Handle explicit @file:<path>
+    file_prefix_pattern = r"@file:([^\s]+)"
+    for match in re.finditer(file_prefix_pattern, user_query):
+        raw_path = match.group(1).strip("\"'")
+        try:
+            valid_path = guardrail.validate_path(raw_path)
+            if valid_path.is_file():
+                content = valid_path.read_text(encoding="utf-8", errors="ignore")
+                # Truncate if very large
+                snippet = content[:10000]
+                if len(content) > 10000:
+                    snippet += "\n...[truncated remainder of file]..."
+                attached_sections.append(f"### [ATTACHED FILE: {valid_path.name}]\n```\n{snippet}\n```")
+                attached_sources.append(f"@file:{raw_path}")
+        except Exception:
+            pass
+
+    # 4. Handle general @path directives (e.g. @config.yaml, @sarathi.py)
+    general_pattern = r"@([a-zA-Z0-9_\-\.\/\\]+)"
+    for match in re.finditer(general_pattern, user_query):
+        token = match.group(1)
+        if token in ["diff", "folder", "dir", "file"]:
+            continue
+        try:
+            candidate = guardrail.validate_path(token)
+            if candidate.is_file() and f"@file:{token}" not in attached_sources and f"@{token}" not in attached_sources:
+                content = candidate.read_text(encoding="utf-8", errors="ignore")
+                snippet = content[:10000]
+                if len(content) > 10000:
+                    snippet += "\n...[truncated remainder of file]..."
+                attached_sections.append(f"### [ATTACHED FILE: {candidate.name}]\n```\n{snippet}\n```")
+                attached_sources.append(f"@{token}")
+            elif candidate.is_dir() and f"@folder:{token}" not in attached_sources:
+                entries = [e.name for e in candidate.iterdir() if e.name not in [".git", ".venv", "__pycache__"]]
+                attached_sections.append(f"### [ATTACHED FOLDER LISTING: {candidate.name}]\n```\n" + "\n".join(entries[:50]) + "\n```")
+                attached_sources.append(f"@{token}")
+        except Exception:
+            pass
+
+    if attached_sections:
+        expanded_query = user_query + "\n\n" + "\n\n".join(attached_sections)
+        return expanded_query, attached_sources
+
+    return user_query, []

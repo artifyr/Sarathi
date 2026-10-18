@@ -1,0 +1,73 @@
+# ==============================================================================
+# SARATHI CONFIGURATION SPECIFICATION
+# ==============================================================================
+
+server:
+  active_provider: local
+  base_url: http://127.0.0.1:8080/v1
+  model_name: DeepSeek-Coder-V2-Lite-Instruct
+  ctx_size: 16384
+  compaction_threshold: 0.75
+
+providers:
+  local:
+    base_url: http://127.0.0.1:8080/v1
+    model_name: DeepSeek-Coder-V2-Lite-Instruct
+    api_key: not-needed
+    ctx_size: 16384
+
+  ollama:
+    base_url: http://127.0.0.1:11434/v1
+    model_name: qwen2.5-coder:7b
+    api_key: none-reqd
+    ctx_size: 32768
+
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    model_name: meta-llama/llama-3.3-70b-instruct
+    api_key: OPENROUTER_API_KEY
+    ctx_size: 32768
+
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    model_name: llama-3.3-70b-versatile
+    api_key: GROQ_API_KEY
+    ctx_size: 32768
+
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+    model_name: gemini-2.0-flash
+    api_key: GEMINI_API_KEY
+    ctx_size: 32768
+
+  grok:
+    base_url: https://api.x.ai/v1
+    model_name: grok-2-latest
+    api_key: XAI_API_KEY
+    ctx_size: 32768
+
+  openai:
+    base_url: https://api.openai.com/v1
+    model_name: gpt-4o
+    api_key: OPENAI_API_KEY
+    ctx_size: 16384
+
+paths:
+  memory_dir: ./sarathi_memory
+  skills_dir: ./sarathi_memory/skills
+  custom_tools_dir: ./sarathi_memory/tools
+  working_dir: .
+
+mcp_servers:
+  git_inspector:
+    command: python
+    args:
+      - mcp_servers/git_inspector.py
+  system_monitor:
+    command: python
+    args:
+      - mcp_servers/system_monitor.py
+
+search:
+  firecrawl_api_key: FIRECRAWL_API_KEY
+  max_results: 5

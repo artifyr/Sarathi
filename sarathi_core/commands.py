@@ -1,0 +1,357 @@
+from sarathi_core.menu import run_interactive_model_menu
+from sarathi_core.model_catalog import MODEL_CATALOG, ensure_provider_api_key
+import os
+import shlex
+from pathlib import Path
+from rich.console import Console
+from rich.table import Table
+from sarathi_core.config_manager import save_config
+from sarathi_core.guardrail import SecurityGuardrailError
+
+console = Console()
+
+class CommandRegistry:
+    def __init__(self):
+        self.handlers = {}
+
+    def register(self, command_name: str, description: str):
+        def decorator(func):
+            self.handlers[command_name.lower()] = {"func": func, "description": description}
+            return func
+        return decorator
+
+    def execute(self, command_line: str, engine, render_header_fn) -> bool:
+        clean_input = command_line.strip().strip('"').strip("'")
+
+        # 1. Check for Drag-and-Drop file/folder paths
+        if os.path.exists(clean_input):
+            self.handle_drag_and_drop_ingest(engine, clean_input)
+            return True
+
+        # 2. Check for explicit slash commands
+        if clean_input.startswith("/"):
+            parts = clean_input.split(" ", 1)
+            cmd = parts[0].lower()
+            args_str = parts[1] if len(parts) > 1 else ""
+
+            if cmd in self.handlers:
+                self.handlers[cmd]["func"](engine, args_str, render_header_fn)
+                return True
+            else:
+                console.print(f"[bold red]Unknown command '{cmd}'. Type /help for available commands.[/bold red]")
+                return True
+
+        return False
+
+    def handle_drag_and_drop_ingest(self, engine, path_str: str):
+        """Processes files or folders dragged and dropped directly into the terminal."""
+        console.print(f"\n[bold cyan][Ingest] File/Folder Drag-and-Drop Detected:[/] {path_str}")
+        try:
+            valid_path = engine.guardrail.validate_path(path_str)
+            with console.status("[bold yellow]Ingesting document into vector store via LangChain...[/bold yellow]", spinner="dots"):
+                res = engine.ingestion_engine.ingest_path(valid_path)
+            console.print(f"[bold green]{res}[/bold green]\n")
+        except SecurityGuardrailError as sge:
+            console.print(f"[bold red]{sge}[/bold red]\n")
+        except Exception as e:
+            console.print(f"[bold red]Ingestion failed: {e}[/bold red]\n")
+
+commands = CommandRegistry()
+
+# Slash Commands
+
+@commands.register("/mcp", "Manage MCP servers & tools: /mcp [list|add|remove|connect|tools]")
+def cmd_mcp(engine, args: str, render_header_fn):
+    """
+    Subcommands:
+      /mcp list                  - List configured MCP servers & status
+      /mcp tools                 - List all tools registered via MCP
+      /mcp connect <name>        - Connect/reconnect an MCP server and discover tools
+      /mcp add <name> <cmd> [args...] - Add or update an MCP server configuration
+      /mcp remove <name>         - Remove an MCP server and unregister its tools
+    """
+    parts = shlex.split(args.strip()) if args.strip() else []
+    subcmd = parts[0].lower() if parts else "list"
+
+    if subcmd in ["list", "ls"]:
+        servers = engine.mcp_manager.list_servers()
+        if not servers:
+            console.print("\n[yellow]No MCP servers configured in config.yaml.[/yellow]")
+            console.print("[dim]Use /mcp add <name> <command> [args...] to add one.[/dim]\n")
+            return
+
+        table = Table(title="Configured MCP Servers", border_style="cyan")
+        table.add_column("Server", style="bold cyan")
+        table.add_column("Status", style="green")
+        table.add_column("Command", style="yellow")
+        table.add_column("Discovered Tools", style="magenta")
+
+        for s_name, s_info in servers.items():
+            cmd_display = f"{s_info.get('command', '')} {' '.join(s_info.get('args', []))}"
+            tool_names = [t["name"] for t in s_info.get("tools", [])]
+            tools_str = ", ".join(tool_names) if tool_names else "none"
+            table.add_row(s_name, s_info.get("status", "unknown"), cmd_display, tools_str)
+
+        console.print()
+        console.print(table)
+        console.print()
+
+    elif subcmd == "tools":
+        mcp_tools = engine.mcp_manager.registered_mcp_tools
+        if not mcp_tools:
+            console.print("\n[yellow]No tools registered via MCP servers yet.[/yellow]\n")
+            return
+
+        table = Table(title="MCP Tools Registered in Sarathi", border_style="cyan")
+        table.add_column("Tool Name", style="bold yellow")
+        table.add_column("Server", style="cyan")
+        table.add_column("Description", style="white")
+
+        for t_name, t_info in mcp_tools.items():
+            table.add_row(t_name, t_info.get("server", "-"), t_info.get("description", "-"))
+
+        console.print()
+        console.print(table)
+        console.print()
+
+    elif subcmd == "connect":
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /mcp connect <server_name>\n")
+            return
+        srv_name = parts[1]
+        try:
+            with console.status(f"[cyan]Connecting to MCP server '{srv_name}'...[/cyan]"):
+                reg_tools = engine.mcp_manager.register_server_tools_in_engine(srv_name, engine)
+            render_header_fn(engine)
+            console.print(f"\n[bold green][OK] Connected to '{srv_name}'! Registered tools:[/] {', '.join(reg_tools)}\n")
+        except Exception as e:
+            console.print(f"\n[bold red]Error connecting to MCP server '{srv_name}': {e}[/bold red]\n")
+
+    elif subcmd == "add":
+        if len(parts) < 3:
+            console.print("\n[bold yellow]Usage:[/] /mcp add <name> <command> [args...]\n")
+            return
+        name = parts[1]
+        command = parts[2]
+        cmd_args = parts[3:] if len(parts) > 3 else []
+
+        engine.mcp_manager.add_server(name, command, cmd_args)
+        if "mcp_servers" not in engine.config:
+            engine.config["mcp_servers"] = {}
+        engine.config["mcp_servers"][name] = {
+            "command": command,
+            "args": cmd_args
+        }
+        save_config(engine.config)
+        console.print(f"\n[bold green][OK] MCP server '{name}' added to config.yaml.[/bold green]")
+        
+        try:
+            with console.status(f"[cyan]Testing connection to '{name}'...[/cyan]"):
+                reg_tools = engine.mcp_manager.register_server_tools_in_engine(name, engine)
+            render_header_fn(engine)
+            console.print(f"[bold green][OK] Connected and discovered tools:[/] {', '.join(reg_tools)}\n")
+        except Exception as e:
+            console.print(f"[bold yellow]Notice: Server saved, but connection check gave: {e}[/bold yellow]\n")
+
+    elif subcmd in ["remove", "rm"]:
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /mcp remove <server_name>\n")
+            return
+        name = parts[1]
+        removed = engine.mcp_manager.remove_server(name, engine)
+        if removed:
+            if "mcp_servers" in engine.config and name in engine.config["mcp_servers"]:
+                del engine.config["mcp_servers"][name]
+                save_config(engine.config)
+            render_header_fn(engine)
+            console.print(f"\n[bold green][OK] MCP server '{name}' and its tools removed.[/bold green]\n")
+        else:
+            console.print(f"\n[yellow]MCP server '{name}' was not found.[/yellow]\n")
+
+    else:
+        console.print(f"[bold red]Unknown MCP subcommand '{subcmd}'.[/bold red]")
+        console.print("[dim]Available: /mcp list, /mcp tools, /mcp connect <name>, /mcp add <name> <cmd> [args...], /mcp remove <name>[/dim]\n")
+
+@commands.register("/model", "Shows or switches model / provider: /model [provider] [model_name]")
+def cmd_model(engine, args: str, render_header_fn):
+    parts = [p.strip() for p in args.split() if p.strip()]
+    providers = engine.config.get("providers", {})
+    
+    if not parts:
+        options = []
+        for model_entry in MODEL_CATALOG:
+            entry = dict(model_entry)
+            p_id = entry["provider"]
+            if p_id in providers:
+                custom_info = providers[p_id]
+                if "base_url" in custom_info:
+                    entry["base_url"] = custom_info["base_url"]
+            options.append(entry)
+
+        known_providers = {o["provider"] for o in options}
+        for p_name, p_info in providers.items():
+            if p_name not in known_providers:
+                options.append({
+                    "provider": p_name,
+                    "display_category": p_name.capitalize(),
+                    "model_name": p_info.get("model_name", "-"),
+                    "base_url": p_info.get("base_url", "-"),
+                    "api_key": p_info.get("api_key"),
+                    "ctx_size": p_info.get("ctx_size", 16384),
+                    "tag": "Custom"
+                })
+
+        selected_opt = run_interactive_model_menu(
+            options,
+            current_provider=engine.active_provider,
+            current_model=engine.model_name
+        )
+        if selected_opt:
+            target_prov = selected_opt["provider"]
+            target_model = selected_opt["model_name"]
+            target_url = selected_opt["base_url"]
+            target_ctx = selected_opt["ctx_size"]
+
+            api_key = ensure_provider_api_key(engine, selected_opt)
+            if not api_key:
+                return
+
+            try:
+                msg = engine.set_model(
+                    model_name=target_model,
+                    base_url=target_url,
+                    api_key=api_key,
+                    ctx_size=target_ctx,
+                    provider_name=target_prov
+                )
+                render_header_fn(engine)
+                console.print(f"\n[bold green][OK] Switched to {target_prov} - {target_model}:\n  {msg}[/bold green]\n")
+            except Exception as e:
+                console.print(f"\n[bold red]Error switching model: {e}[/bold red]\n")
+            return
+
+        console.print(f"\n[bold cyan]Active Model Information:[/bold cyan]")
+        console.print(f"  - Model: [bold yellow]{engine.model_name}[/bold yellow]")
+        console.print(f"  - Provider: [bold green]{engine.active_provider}[/bold green]")
+        console.print(f"  - Endpoint: {engine.base_url}")
+        console.print(f"  - Context Size: {engine.ctx_size}")
+        
+        table = Table(title="Available Catalog Models", border_style="cyan")
+        table.add_column("Category", style="bold cyan")
+        table.add_column("Model Name", style="yellow")
+        table.add_column("Provider", style="green")
+        table.add_column("Context", style="dim")
+        table.add_column("Tag", style="magenta")
+        
+        for opt in options:
+            is_act = (engine.active_provider == opt["provider"] and engine.model_name == opt["model_name"])
+            table.add_row(
+                opt.get("display_category", opt["provider"]),
+                opt["model_name"],
+                f"{opt['provider']} {('(active)' if is_act else '')}",
+                str(opt["ctx_size"]),
+                opt.get("tag", "")
+            )
+        console.print(table)
+        console.print("[dim]Usage: /model <provider> [custom_model_name]  OR  /model <model_name>[/dim]\n")
+        return
+    first_arg = parts[0]
+    second_arg = parts[1] if len(parts) > 1 else None
+
+    if first_arg.lower() in providers:
+        try:
+            msg = engine.switch_provider(first_arg.lower(), custom_model=second_arg)
+            render_header_fn(engine)
+            console.print(f"\n[bold green][OK] {msg}[/bold green]\n")
+        except Exception as e:
+            console.print(f"\n[bold red]Error switching provider: {e}[/bold red]\n")
+    else:
+        try:
+            msg = engine.set_model(model_name=first_arg)
+            render_header_fn(engine)
+            console.print(f"\n[bold green][OK] {msg}[/bold green]\n")
+        except Exception as e:
+            console.print(f"\n[bold red]Error updating model: {e}[/bold red]\n")
+
+@commands.register("/ingest", "Ingests a file or folder path into RAG vector store: /ingest <path>")
+def cmd_ingest(engine, args: str, render_header_fn):
+    if not args.strip():
+        console.print("\n[bold yellow]Usage:[/] /ingest <file_path_or_folder_path>\n")
+        return
+
+    path_str = args.strip().strip('"').strip("'")
+    commands.handle_drag_and_drop_ingest(engine, path_str)
+
+@commands.register("/cwd", "Sets current working directory and updates guardrail: /cwd <folder_path>")
+def cmd_cwd(engine, args: str, render_header_fn):
+    if not args.strip():
+        console.print(f"\n[bold yellow]Active CWD:[/] {engine.guardrail.working_dir}\n")
+        return
+
+    path = args.strip().strip('"').strip("'")
+    try:
+        new_dir = engine.guardrail.set_working_dir(path)
+        engine.working_dir = str(new_dir)
+        engine.config["paths"]["working_dir"] = str(new_dir)
+        save_config(engine.config)
+        render_header_fn(engine)
+        console.print(f"\n[bold green][OK] Guardrail Working Directory updated to:[/] {engine.guardrail.working_dir}\n")
+    except Exception as e:
+        console.print(f"\n[bold red]Error updating CWD: {e}[/bold red]\n")
+
+@commands.register("/compress", "Compresses conversation history into a concise summary to free up context window.")
+def cmd_compress(engine, args: str, render_header_fn):
+    with console.status("[cyan]Compressing conversation context...[/cyan]"):
+        result = engine.compress_context()
+    render_header_fn(engine)
+    if result.get("success"):
+        console.print(f"\n[bold green][OK] Context compressed successfully![/bold green]")
+        console.print(f"  - Messages: {result.get('orig_messages')} -> {result.get('new_messages')}")
+        console.print(f"  - Est. Tokens: {result.get('orig_tokens')} -> {result.get('new_tokens')} ([cyan]-{result.get('saved_tokens')} tokens saved[/cyan])\n")
+    else:
+        console.print(f"\n[bold yellow]{result.get('message', 'No compression needed.')}[/bold yellow]\n")
+
+@commands.register("/clear", "Clears chat history and resets context window.")
+@commands.register("/new", "Alias for /clear.")
+def cmd_clear(engine, args: str, render_header_fn):
+    engine.clear_session()
+    os.system("cls" if os.name == "nt" else "clear")
+    render_header_fn(engine)
+    console.print("\n[bold green][OK] Chat session and context window reset.[/bold green]\n")
+
+@commands.register("/memory", "Displays long-term memory contents or searches FTS5: /memory [query]")
+def cmd_memory(engine, args: str, render_header_fn):
+    query = args.strip()
+    if query:
+        from sarathi_core.tools import search_memory
+        console.print(f"\n[bold cyan]FTS5 Search Results for '{query}':[/bold cyan]")
+        console.print(search_memory(engine, query))
+        console.print()
+    else:
+        console.print("\n[bold cyan]Persistent Memory Contents:[/bold cyan]")
+        console.print_json(data=engine.system_memory)
+        console.print()
+
+@commands.register("/tools", "Lists active tools.")
+def cmd_tools(engine, args: str, render_header_fn):
+    console.print("\n[bold cyan]Active Tools:[/bold cyan]")
+    for t_name, t_info in engine.tools.items():
+        console.print(f"  - [bold yellow]{t_name}[/bold yellow]: {t_info['description']}")
+    console.print()
+
+@commands.register("/skills", "Lists active markdown skills.")
+def cmd_skills(engine, args: str, render_header_fn):
+    from sarathi_core.tools import list_skills
+    console.print(f"\n[bold cyan]{list_skills(engine)}[/bold cyan]\n")
+
+@commands.register("/help", "Displays available commands.")
+def cmd_help(engine, args: str, render_header_fn):
+    console.print("\n[bold cyan]Available Sarathi Commands:[/bold cyan]")
+    for cmd, info in commands.handlers.items():
+        console.print(f"  [bold yellow]{cmd.ljust(12)}[/bold yellow] : {info['description']}")
+    console.print()
+
+@commands.register("/exit", "Exits Sarathi CLI.")
+def cmd_exit(engine, args: str, render_header_fn):
+    console.print("\n[bold cyan]Goodbye![/bold cyan]")
+    os._exit(0)

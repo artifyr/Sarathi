@@ -1,0 +1,219 @@
+import os
+import json
+import time
+import shutil
+import psutil
+import requests
+from datetime import datetime
+from pathlib import Path
+from pydantic import BaseModel, Field, AliasChoices
+
+# ==============================================================================
+# 1. PYDANTIC SCHEMAS FOR SARATHI SYSTEM TOOLS
+# ==============================================================================
+
+class SaveMemoryInput(BaseModel):
+    key: str = Field(description="Unique lookup key or category for the fact.")
+    value: str = Field(description="Knowledge or fact to save.")
+
+class SearchMemoryInput(BaseModel):
+    query: str = Field(default="", description="Keyword or topic query to search past conversations and memories.")
+    limit: int = Field(default=5, description="Maximum number of historical records to return.")
+
+class CreateSkillInput(BaseModel):
+    skill_name: str = Field(description="Unique alphanumeric name for the skill (e.g. 'kubernetes_triage').")
+    instructions_markdown: str = Field(description="Complete step-by-step instructions written in markdown.")
+
+class CreateToolInput(BaseModel):
+    tool_name: str = Field(description="Name of the Python tool file (e.g. 'fetch_metrics').")
+    description: str = Field(description="Brief explanation of what the tool executes.")
+    python_code: str = Field(description="Executable Python code defining tool logic.")
+
+class ListFilesInput(BaseModel):
+    directory_path: str = Field(default=".", validation_alias=AliasChoices("directory_path", "path", "dir", "dir_path", "folder", "directory"), description="Target folder path to list files from within CWD.")
+
+class ReadFileInput(BaseModel):
+    file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to read.")
+
+class WriteFileInput(BaseModel):
+    file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to write or update.")
+    content: str = Field(validation_alias=AliasChoices("content", "text", "data", "body"), description="Full text content to write into the file.")
+
+class RuntimeInfoInput(BaseModel):
+    pass
+
+class WebSearchInput(BaseModel):
+    query: str = Field(description="Search query string.")
+
+class ListSkillsInput(BaseModel):
+    pass
+
+class ReadSkillInput(BaseModel):
+    skill_name: str = Field(description="Name of the skill file.")
+
+# Mainframe DASD Calculation Schemas (Retained for backward compatibility)
+class CylToGbInput(BaseModel):
+    cylinders: float = Field(description="Number of 3390 DASD cylinders.")
+
+class GbToCylInput(BaseModel):
+    gb: float = Field(description="Size in Gigabytes (GB).")
+
+
+# ==============================================================================
+# 2. UNIVERSAL FILE & MEMORY UTILITIES (WITH AUTO-BACKUP & FTS5)
+# ==============================================================================
+
+def _create_backup(engine, target_path) -> str:
+    """Automatically backs up a file prior to modification into a .backups folder."""
+    if target_path.exists():
+        memory_dir_name = os.path.basename(engine.config.get("paths", {}).get("memory_dir", "./sarathi_memory"))
+        backup_dir = engine.working_dir / memory_dir_name / ".backups"
+        os.makedirs(backup_dir, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_name = f"{target_path.name}.{timestamp}.bak"
+        backup_path = backup_dir / backup_name
+        shutil.copy2(target_path, backup_path)
+        return f"Backup created at {backup_path}"
+    return "No existing file to back up."
+
+def update_memory(engine, key: str, value: str) -> str:
+    engine.system_memory[key] = value
+    engine.save_long_term_memory()
+    # Also index into FTS5 memory database
+    if hasattr(engine, "memory_search"):
+        engine.memory_search.index_interaction("system_memory", f"[{key}]: {value}")
+    return f"Saved to memory: {key} = '{value}'"
+
+def search_memory(engine, query: str, limit: int = 5) -> str:
+    """Searches past conversation logs and stored memory using SQLite FTS5 index."""
+    if not hasattr(engine, "memory_search"):
+        return "Memory search index is not initialized."
+    if not str(query).strip():
+        active_facts = json.dumps(engine.system_memory, indent=2) if engine.system_memory else chr(78)+chr(111)+chr(110)+chr(101)
+        return "Current System Memory Facts:\n" + str(active_facts)
+    results = engine.memory_search.search(query, limit=limit)
+    if not results:
+        return f"No historical memory records found matching query: '{query}'"
+    
+    formatted = []
+    for r in results:
+        formatted.append(f"--- [{r['role'].upper()}] (Score: {r['score']:.2f}):\n  Snippet: {r['snippet']}")
+    return f"FTS5 Historical Memory Results for '{query}':\n" + "\n\n".join(formatted)
+
+def create_skill(engine, skill_name: str, instructions_markdown: str) -> str:
+    path = os.path.join(engine.config["paths"]["skills_dir"], f"{skill_name}.md")
+    valid_path = engine.guardrail.validate_path(path, write_mode=True)
+    _create_backup(engine, valid_path)
+    
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(instructions_markdown)
+    return f"Skill '{skill_name}' successfully created/updated at {valid_path}"
+
+def list_skills(engine) -> str:
+    skills_dir = engine.config["paths"]["skills_dir"]
+    if not os.path.exists(skills_dir):
+        return "No skills directory found."
+    files = [f.replace(".md", "") for f in os.listdir(skills_dir) if f.endswith(".md")]
+    return f"Available Sarathi Skills: {', '.join(files)}" if files else "No custom skills created yet."
+
+def read_skill(engine, skill_name: str) -> str:
+    path = os.path.join(engine.config["paths"]["skills_dir"], f"{skill_name}.md")
+    valid_path = engine.guardrail.validate_path(path)
+    if not valid_path.is_file():
+        return f"Error: Skill '{skill_name}' does not exist."
+    with open(valid_path, "r", encoding="utf-8") as f:
+        return f"--- SKILL PROCEDURE: {skill_name} ---\n" + f.read()
+
+def create_dynamic_tool(engine, tool_name: str, description: str, python_code: str) -> str:
+    tool_file = os.path.join(engine.config["paths"]["custom_tools_dir"], f"{tool_name}.py")
+    valid_path = engine.guardrail.validate_path(tool_file, write_mode=True)
+    _create_backup(engine, valid_path)
+    
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(python_code)
+        
+    return f"Dynamic tool written to {valid_path}. Sarathi can now execute this module."
+
+def list_files(engine, directory_path: str = ".") -> str:
+    target = directory_path if directory_path != "." else engine.config["paths"]["working_dir"]
+    valid_path = engine.guardrail.validate_path(target)
+    
+    entries = os.listdir(valid_path)
+    files = [f"[FILE] {e}" if os.path.isfile(valid_path / e) else f"[DIR]  {e}" for e in entries]
+    return f"Contents of '{valid_path}':\n" + "\n".join(files)
+
+def read_file(engine, file_path: str) -> str:
+    valid_path = engine.guardrail.validate_path(file_path)
+    if not valid_path.is_file():
+        return f"Error: '{file_path}' is not a valid file."
+    
+    with open(valid_path, "r", encoding="utf-8", errors="ignore") as f:
+        content = f.read(8000)
+    return f"--- Content of {valid_path.name} ---\n{content}"
+
+def write_file(engine, file_path: str, content: str) -> str:
+    """Universal write tool supporting config.yaml, SOUL.md, scripts, and notes with auto-backup."""
+    valid_path = engine.guardrail.validate_path(file_path, write_mode=True)
+    backup_msg = _create_backup(engine, valid_path)
+    
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(content)
+    return f"Successfully updated '{valid_path.name}'. ({backup_msg})"
+
+def get_runtime_info(engine) -> str:
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    uptime_sec = time.time() - engine.start_time
+    cpu_usage = psutil.cpu_percent()
+    ram = psutil.virtual_memory()
+    
+    return (
+        f"Current Time: {now}\n"
+        f"Sarathi Runtime Uptime: {uptime_sec:.1f} seconds\n"
+        f"Active Safe Working Directory: {engine.guardrail.working_dir}\n"
+        f"CPU Core Usage: {cpu_usage}%\n"
+        f"RAM Consumption: {ram.used / (1024**3):.2f} / {ram.total / (1024**3):.2f} GB ({ram.percent}%)"
+    )
+
+# ==============================================================================
+# 3. FIRECRAWL SEARCH TOOL
+# ==============================================================================
+
+def firecrawl_web_search(engine, query: str) -> str:
+    search_cfg = engine.config.get("search", {})
+    api_key = search_cfg.get("firecrawl_api_key") or os.getenv("FIRECRAWL_API_KEY")
+    max_results = search_cfg.get("max_results", 5)
+
+    if not api_key or api_key == "fc-YOUR_API_KEY_HERE":
+        return "Error: Firecrawl API key is missing or not configured in config.yaml."
+
+    url = "https://api.firecrawl.dev/v1/search"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"query": query, "limit": max_results}
+
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            if not data.get("success", False):
+                return f"Firecrawl Search API Error: {data.get('error', 'Unknown error')}"
+            search_results = data.get("data", [])
+            if not search_results:
+                return "No results found."
+            formatted_output = [f"--- **{item.get('title')}**\n  URL: {item.get('url')}\n  Snippet: {item.get('description', item.get('markdown', ''))[:300]}\n" for item in search_results[:max_results]]
+            return "[Firecrawl Search Engine]\n" + "\n".join(formatted_output)
+        return f"Firecrawl API HTTP Error {response.status_code}"
+    except Exception as e:
+        return f"Firecrawl Exception: {str(e)}"
+
+# ==============================================================================
+# 4. DASD STORAGE CALCULATORS
+# ==============================================================================
+
+def cyl_to_gb(engine, cylinders: float) -> str:
+    kb = round(cylinders * 849.96, 2)
+    gb = round(kb / 1048576.0, 2)
+    return f"{cylinders} Cylinders = {kb:,} KB | {gb:,} GB"
+
+def gb_to_cyl(engine, gb: float) -> str:
+    total_cyls = (gb * 1048576.0) / 849.0
+    return f"{gb} GB = {total_cyls:,.2f} Cylinders"

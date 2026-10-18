@@ -1,0 +1,643 @@
+﻿import os
+import sys
+import json
+import re
+import time
+import importlib.util
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, Any, List, Callable, Optional
+import psutil
+from pydantic import BaseModel
+from openai import OpenAI, APIConnectionError
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from sarathi_core.config_manager import load_config, save_config
+from sarathi_core.guardrail import SarathiGuardrail, SecurityGuardrailError
+from sarathi_core.ingestion import UniversalIngestionEngine
+from sarathi_core.memory import MemorySearchManager
+from sarathi_core.context_resolver import load_project_context, resolve_inline_context_references
+from sarathi_core.mcp_client import MCPClientManager
+from sarathi_core.tool_selector import (
+    select_dynamic_tools,
+    identify_needed_mcp_servers,
+    find_mcp_server_for_tool
+)
+from sarathi_core.tool_parser import (
+    parse_deepseek_or_json_tool_call,
+    is_potential_tool_call,
+    clean_model_output_for_display
+)
+from sarathi_core.tools import (
+    update_memory, search_memory, create_skill, create_dynamic_tool,
+    list_files, read_file, write_file, get_runtime_info, firecrawl_web_search,
+    list_skills, read_skill, cyl_to_gb, gb_to_cyl,
+    SaveMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
+    ListFilesInput, ReadFileInput, WriteFileInput, RuntimeInfoInput, WebSearchInput,
+    ListSkillsInput, ReadSkillInput, CylToGbInput, GbToCylInput
+)
+
+console = Console()
+
+class SarathiEngine:
+    def __init__(self):
+        self.config = load_config()
+        self.start_time = time.time()
+        
+        server_cfg = self.config.get("server", {})
+        self.base_url = server_cfg.get("base_url", "http://127.0.0.1:8080/v1")
+        self.model_name = server_cfg.get("model_name", "default")
+        self.ctx_size = server_cfg.get("ctx_size", 16384)
+        self.active_provider = server_cfg.get("active_provider", "local")
+        self.api_key = self._resolve_api_key(server_cfg.get("api_key", "not-needed"))
+        
+        self.cpu_threads = psutil.cpu_count(logical=False) or 4
+        
+        working_dir = self.config["paths"]["working_dir"]
+        self.working_dir = working_dir
+        memory_dir = self.config["paths"]["memory_dir"]
+        self.guardrail = SarathiGuardrail(working_dir=working_dir, allowed_extra_dirs=[memory_dir])
+        self.ingestion_engine = UniversalIngestionEngine()
+
+        # FTS5 Memory Search Manager
+        fts_db_path = os.path.join(memory_dir, "fts_memory.db")
+        self.memory_search = MemorySearchManager(fts_db_path)
+
+        # MCP Client Manager (Supports on-demand lazy connection)
+        mcp_cfg = self.config.get("mcp_servers", {})
+        self.mcp_manager = MCPClientManager(mcp_cfg)
+
+        self.client = OpenAI(base_url=self.base_url, api_key=self.api_key)
+        self.tools: Dict[str, Dict[str, Any]] = {}
+        self.conversation_history: List[Dict[str, str]] = []
+        self.system_memory: Dict[str, str] = {}
+        
+        os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
+        os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
+        
+        self.memory_file = os.path.join(self.config["paths"]["memory_dir"], "long_term_memory.json")
+        self.soul_file = os.path.join(self.config["paths"]["memory_dir"], "SOUL.md")
+        self.load_long_term_memory()
+
+    def _resolve_api_key(self, raw_key: str) -> str:
+        """Resolves an API key from string literal or environment variable."""
+        if not raw_key or raw_key == "not-needed":
+            return "not-needed"
+        if raw_key.endswith("_API_KEY") or raw_key.isupper():
+            return os.getenv(raw_key, raw_key)
+        return raw_key
+
+    def _format_model_name(self, raw_id: str) -> str:
+        """Formats file paths or model ids into a clean human-readable name."""
+        if not raw_id:
+            return raw_id
+        base = os.path.basename(raw_id)
+        for ext in [".gguf", ".bin", ".safetensors"]:
+            if base.lower().endswith(ext):
+                base = base[:-len(ext)]
+        return base
+
+    def get_active_model_display(self) -> str:
+        """Dynamically checks if model endpoint is alive and returns model name or 'no model found'."""
+        try:
+            if self.active_provider == "local" and "127.0.0.1" in self.base_url:
+                import urllib.request
+                endpoint = self.base_url.rstrip('/') + '/models'
+                req = urllib.request.Request(endpoint, headers={'User-Agent': 'Sarathi'})
+                with urllib.request.urlopen(req, timeout=0.6) as resp:
+                    data = json.loads(resp.read().decode())
+                    if data and 'data' in data and len(data['data']) > 0:
+                        m_id = data['data'][0]['id']
+                        clean_name = self._format_model_name(m_id)
+                        self.model_name = clean_name
+                        return clean_name
+                    elif data and 'models' in data and len(data['models']) > 0:
+                        m_id = data['models'][0]['name']
+                        clean_name = self._format_model_name(m_id)
+                        self.model_name = clean_name
+                        return clean_name
+                return "no model found"
+            else:
+                model_list = self.client.models.list(timeout=1.5)
+                if model_list and model_list.data:
+                    return self._format_model_name(model_list.data[0].id)
+                elif self.model_name:
+                    return self.model_name
+        except Exception:
+            return "no model found"
+        return "no model found"
+    def auto_detect_active_model(self) -> Optional[str]:
+        """Queries the server's /v1/models endpoint to dynamically determine the currently loaded model."""
+        try:
+            model_list = self.client.models.list()
+            if model_list and model_list.data:
+                first_model = model_list.data[0].id
+                clean_name = self._format_model_name(first_model)
+                self.model_name = clean_name
+                if "server" not in self.config:
+                    self.config["server"] = {}
+                self.config["server"]["model_name"] = self.model_name
+                save_config(self.config)
+                return self.model_name
+        except Exception:
+            pass
+        return None
+
+    def set_model(self, model_name: str, base_url: Optional[str] = None, api_key: Optional[str] = None, ctx_size: Optional[int] = None, provider_name: Optional[str] = None) -> str:
+        """Dynamically updates model, base_url, API key, and context size at runtime."""
+        self.model_name = self._format_model_name(model_name)
+        if base_url:
+            self.base_url = base_url
+        if api_key is not None:
+            self.api_key = self._resolve_api_key(api_key)
+        if ctx_size:
+            self.ctx_size = ctx_size
+        if provider_name:
+            self.active_provider = provider_name
+
+        self.client = OpenAI(base_url=self.base_url, api_key=self.api_key)
+
+        if "server" not in self.config:
+            self.config["server"] = {}
+        self.config["server"]["model_name"] = self.model_name
+        self.config["server"]["base_url"] = self.base_url
+        self.config["server"]["ctx_size"] = self.ctx_size
+        self.config["server"]["active_provider"] = self.active_provider
+        save_config(self.config)
+
+        return (
+            f"Active model dynamically updated to '{self.model_name}'\n"
+            f"Provider: {self.active_provider} | Base URL: {self.base_url} | Context: {self.ctx_size}"
+        )
+
+    def switch_provider(self, provider_name: str, custom_model: Optional[str] = None) -> str:
+        """Switches between configured providers (e.g. local, openrouter, groq, openai) in config.yaml."""
+        providers = self.config.get("providers", {})
+        if provider_name.lower() not in providers:
+            available = ", ".join(providers.keys())
+            raise ValueError(f"Unknown provider '{provider_name}'. Available presets: {available}")
+
+        prov = providers[provider_name.lower()]
+        model = custom_model or prov.get("model_name", self.model_name)
+        base_url = prov.get("base_url", self.base_url)
+        api_key = prov.get("api_key", "not-needed")
+        ctx_size = prov.get("ctx_size", self.ctx_size)
+
+        return self.set_model(
+            model_name=model,
+            base_url=base_url,
+            api_key=api_key,
+            ctx_size=ctx_size,
+            provider_name=provider_name.lower()
+        )
+
+    def load_soul(self) -> str:
+        if os.path.exists(self.soul_file):
+            try:
+                with open(self.soul_file, "r", encoding="utf-8") as f:
+                    return f.read().strip()
+            except Exception:
+                pass
+        return "You are Sarathi, a highly capable, autonomous universal systems co-pilot and engineering assistant."
+
+    def initialize(self):
+        """Initializes core tools and checks endpoints quickly without eager MCP blocking."""
+        try:
+            detected = self.auto_detect_active_model()
+            if detected:
+                console.print(f"[bold green][OK] Connected to {self.active_provider} | Dynamic Model: {detected}[/bold green]")
+            else:
+                self.client.models.list()
+                console.print(f"[bold green][OK] Connection established with {self.active_provider} ({self.base_url})![/bold green]")
+        except Exception as e:
+            console.print(f"[bold yellow]Notice: Endpoint check for {self.active_provider} at {self.base_url}: {e}[/bold yellow]")
+
+        # Register Core Universal Tools (Always available)
+        self.register_tool("update_memory", "Saves key-value facts persistently.", SaveMemoryInput, lambda **kw: update_memory(self, **kw))
+        self.register_tool("search_memory", "Searches past interactions and long-term memory via FTS5.", SearchMemoryInput, lambda **kw: search_memory(self, **kw))
+        self.register_tool("create_skill", "Creates a reusable markdown skill workflow.", CreateSkillInput, lambda **kw: create_skill(self, **kw))
+        self.register_tool("create_dynamic_tool", "Creates executable Python tool.", CreateToolInput, lambda **kw: create_dynamic_tool(self, **kw))
+        self.register_tool("list_files", "Lists directory files safely inside CWD.", ListFilesInput, lambda **kw: list_files(self, **kw))
+        self.register_tool("read_file", "Reads file content safely (e.g., config.yaml, SOUL.md, MEMORY.md, USER.md).", ReadFileInput, lambda **kw: read_file(self, **kw))
+        self.register_tool("write_file", "Writes or updates any editable file with automatic backup.", WriteFileInput, lambda **kw: write_file(self, **kw))
+        self.register_tool("get_runtime_info", "Reads system date, time, and telemetry.", RuntimeInfoInput, lambda **kw: get_runtime_info(self, **kw))
+        self.register_tool("web_search", "Executes web search via Firecrawl API.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
+        self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
+        self.register_tool("read_skill", "Reads a specific markdown skill workflow on demand.", ReadSkillInput, lambda **kw: read_skill(self, **kw))
+
+        # Utilities
+        self.register_tool("cyl_to_gb", "Converts 3390 Cylinders to GB.", CylToGbInput, lambda **kw: cyl_to_gb(self, **kw))
+        self.register_tool("gb_to_cyl", "Converts GB to Cylinders.", GbToCylInput, lambda **kw: gb_to_cyl(self, **kw))
+
+        # On-Demand MCP Servers: Ready on standby (not eagerly booted, enabling instant startup)
+        mcp_servers = list(self.mcp_manager.servers.keys())
+        if mcp_servers:
+            console.print(f"[dim cyan][Dynamic Loader] MCP servers on standby (loaded on demand): {', '.join(mcp_servers)}[/dim cyan]")
+
+    def ensure_mcp_server_loaded(self, server_name: str) -> List[str]:
+        """Dynamically loads and discovers tools for an MCP server on demand."""
+        if self.mcp_manager.is_server_connected(server_name):
+            return [t for t, meta in self.mcp_manager.registered_mcp_tools.items() if meta.get("server") == server_name]
+        if server_name not in self.mcp_manager.servers:
+            return []
+        try:
+            reg_tools = self.mcp_manager.register_server_tools_in_engine(server_name, self)
+            console.print(f"[dim cyan][Dynamic Loader] Loaded MCP server '{server_name}' on demand ({len(reg_tools)} tools: {', '.join(reg_tools)})[/dim cyan]")
+            return reg_tools
+        except Exception as e:
+            console.print(f"[dim yellow][Dynamic Loader] Warning connecting MCP server '{server_name}': {e}[/dim yellow]")
+            return []
+
+    def ensure_custom_tools_loaded(self, query: str):
+        """Scans custom tools directory and imports any user-created Python tools on demand."""
+        tools_dir = Path(self.config["paths"]["custom_tools_dir"])
+        if not tools_dir.exists():
+            return
+        query_low = query.lower()
+        for p in tools_dir.glob("*.py"):
+            t_name = p.stem
+            if t_name not in self.tools and (t_name.lower() in query_low or "tool" in query_low):
+                try:
+                    spec = importlib.util.spec_from_file_location(t_name, p)
+                    if spec and spec.loader:
+                        mod = importlib.util.module_from_spec(spec)
+                        spec.loader.exec_module(mod)
+                        if hasattr(mod, "run"):
+                            class GenericCustomInput(BaseModel):
+                                pass
+                            self.register_tool(t_name, f"Custom user-defined tool from {p.name}", GenericCustomInput, mod.run)
+                            console.print(f"[dim cyan][Dynamic Loader] Loaded custom tool '{t_name}' on demand[/dim cyan]")
+                except Exception:
+                    pass
+
+    def connect_configured_mcp_servers(self):
+        """Explicitly connects all configured MCP servers (used by /mcp connect all)."""
+        for srv_name in list(self.mcp_manager.servers.keys()):
+            self.ensure_mcp_server_loaded(srv_name)
+
+    def register_tool(self, name: str, description: str, param_schema: type[BaseModel], func: Callable):
+        self.tools[name] = {
+            "description": description,
+            "schema": param_schema.model_json_schema(),
+            "func": func,
+            "model_class": param_schema
+        }
+
+    def load_long_term_memory(self):
+        if os.path.exists(self.memory_file):
+            try:
+                with open(self.memory_file, "r", encoding="utf-8") as f:
+                    self.system_memory = json.load(f)
+            except Exception:
+                self.system_memory = {}
+
+    def save_long_term_memory(self):
+        with open(self.memory_file, "w", encoding="utf-8") as f:
+            json.dump(self.system_memory, f, indent=2)
+
+    def compress_context(self, force: bool = False) -> dict:
+        """
+        Compresses conversation history into a concise architectural summary,
+        freeing up token context for significantly faster inference and lower latency.
+        """
+        if not self.conversation_history:
+            return {"success": False, "message": "Conversation context is empty. No compression needed."}
+
+        system_msg = self.conversation_history[0] if self.conversation_history[0].get("role") == "system" else None
+        non_system = [m for m in self.conversation_history if m.get("role") != "system"]
+
+        if not non_system:
+            return {"success": False, "message": "Only system prompt is present. No dialogue to compress."}
+
+        orig_messages = len(self.conversation_history)
+        orig_chars = sum(len(m.get("content", "")) for m in self.conversation_history)
+        orig_tokens = orig_chars // 4
+
+        if len(non_system) <= 1 and orig_tokens < 1000 and not force:
+            return {
+                "success": False,
+                "message": f"Context is currently light (~{orig_tokens} tokens). Use '/compress force' to compress anyway."
+            }
+
+        # Keep the most recent turns for conversational continuity unless force=True
+        if len(non_system) <= 2 or force:
+            messages_to_summarize = non_system
+            recent_messages = []
+        else:
+            messages_to_summarize = non_system[:-2]
+            recent_messages = non_system[-2:]
+
+        dialogue_text = ""
+        for m in messages_to_summarize:
+            role = m.get("role", "user").capitalize()
+            content = m.get("content", "").strip()
+            if len(content) > 1200:
+                content = content[:1200] + "... [truncated for summary]"
+            dialogue_text += f"{role}: {content}\n\n"
+
+        summary_text = ""
+        # 1. Attempt model summarization with strict timeout
+        try:
+            summarization_prompt = [
+                {
+                    "role": "system",
+                    "content": (
+                        "You are a concise engineering conversation summarizer. "
+                        "Distill the past dialogue into a bullet-point summary of key user requests, "
+                        "executed actions/tools, modified files, and findings. Keep it under 180 words."
+                    )
+                },
+                {"role": "user", "content": f"Summarize this prior conversation history concisely:\n\n{dialogue_text}"}
+            ]
+            resp = self.client.chat.completions.create(
+                model=self.model_name,
+                messages=summarization_prompt,
+                temperature=0.2,
+                max_tokens=350,
+                timeout=12.0,
+                stream=False
+            )
+            if resp.choices and resp.choices[0].message and resp.choices[0].message.content:
+                summary_text = resp.choices[0].message.content.strip()
+        except Exception:
+            summary_text = ""
+
+        # 2. Resilient heuristic fallback if model call times out or is offline
+        if not summary_text:
+            extracted_points = []
+            for m in messages_to_summarize:
+                role = m.get("role", "user")
+                content = m.get("content", "").strip()
+                if role == "user":
+                    first_line = content.split("\n")[0][:120]
+                    if not first_line.startswith("TOOL RESULT"):
+                        extracted_points.append(f"User Request: {first_line}")
+                elif role == "assistant":
+                    first_line = content.split("\n")[0][:120]
+                    if first_line:
+                        extracted_points.append(f"Agent Action: {first_line}")
+
+            points_str = "\n".join(f"- {p}" for p in extracted_points[:6])
+            summary_text = (
+                f"Prior Session Context ({len(messages_to_summarize)} turns condensed):\n"
+                f"{points_str}\n"
+                "- Working context preserved; conversation compacted to free context window."
+            )
+
+        # 3. Assemble compressed conversation history
+        compressed_history = []
+        if system_msg:
+            compressed_history.append(system_msg)
+
+        compressed_history.append({
+            "role": "user",
+            "content": f"[SYSTEM COMPRESSION - PRIOR CONVERSATION SUMMARY]:\n{summary_text}"
+        })
+        compressed_history.append({
+            "role": "assistant",
+            "content": "Understood. Prior conversation history has been compressed. Key facts, modified files, and system state are retained. Ready for your next command."
+        })
+
+        for rm in recent_messages:
+            c = rm.get("content", "")
+            # Truncate giant prior tool results in recent messages to save context
+            if len(c) > 2000:
+                c = c[:2000] + "\n...[truncated historical tool output to conserve tokens]"
+            compressed_history.append({"role": rm.get("role", "user"), "content": c})
+
+        self.conversation_history = compressed_history
+
+        new_chars = sum(len(m.get("content", "")) for m in self.conversation_history)
+        new_tokens = new_chars // 4
+        saved_tokens = max(0, orig_tokens - new_tokens)
+        reduction_pct = ((orig_tokens - new_tokens) / orig_tokens * 100) if orig_tokens > 0 else 0
+
+        return {
+            "success": True,
+            "orig_messages": orig_messages,
+            "new_messages": len(self.conversation_history),
+            "orig_tokens": orig_tokens,
+            "new_tokens": new_tokens,
+            "saved_tokens": saved_tokens,
+            "reduction_pct": reduction_pct,
+            "summary": summary_text
+        }
+
+    def clear_session(self):
+        self.conversation_history.clear()
+
+    def _auto_learn_check(self, user_query: str):
+        trigger_words = ["remember", "always", "don't", "never", "prefer", "correction", "note that", "from now on"]
+        if any(word in user_query.lower() for word in trigger_words):
+            timestamp = time.strftime("%Y-%m-%d %H:%M")
+            key = f"auto_learned_fact_{len(self.system_memory) + 1}"
+            fact_val = f"[{timestamp}] {user_query}"
+            self.system_memory[key] = fact_val
+            self.save_long_term_memory()
+            if hasattr(self, "memory_search"):
+                self.memory_search.index_interaction("system_learned", f"[{key}]: {fact_val}")
+
+    def select_active_tools(self, user_query: str) -> Dict[str, Any]:
+        """
+        Dynamically loads MCP servers on demand and filters active tools down
+        to only those relevant to the current user query.
+        """
+        # 1. On-demand load needed MCP servers
+        needed_mcps = identify_needed_mcp_servers(user_query, list(self.mcp_manager.servers.keys()))
+        for srv in needed_mcps:
+            self.ensure_mcp_server_loaded(srv)
+
+        # 2. On-demand load custom tools if matching
+        self.ensure_custom_tools_loaded(user_query)
+
+        # 3. Filter down to active tools for prompt
+        return select_dynamic_tools(self.tools, user_query)
+
+    def build_system_prompt(self, active_tools: Dict[str, Any], project_context: str = "") -> str:
+        now = datetime.now()
+        current_datetime_str = now.strftime("%A, %B %d, %Y %I:%M:%S %p %Z").strip()
+        iso_datetime_str = now.isoformat()
+        soul_content = self.load_soul()
+        tool_desc = [f'- `{t_name}`: {t_info["description"]}' for t_name, t_info in active_tools.items()]
+        tools_block = "\n".join(tool_desc) if tool_desc else "- None loaded (core file operations available)."
+        mem_str = json.dumps(self.system_memory, indent=2) if self.system_memory else "None"
+        cwd_str = str(self.guardrail.working_dir)
+
+        system_prompt = (
+            f"{soul_content}\n\n"
+            f"CURRENT SYSTEM TIME & DATE (REAL-TIME):\n"
+            f"- Current Date & Time: {current_datetime_str}\n"
+            f"- ISO 8601 Timestamp: {iso_datetime_str}\n"
+            f"- Whenever the user asks for the current date or time, answer using this accurate real-time timestamp.\n\n"
+            f"Active Working Directory: {cwd_str}\n"
+            f"Active Learned Memory:\n{mem_str}\n\n"
+        )
+        if project_context:
+            system_prompt += f"--- AUTO-LOADED PROJECT & CURATED CONTEXT ---\n{project_context}\n\n"
+
+        system_prompt += (
+            "SELF-DIAGNOSIS & CAPABILITIES:\n"
+            "- You have full read/write access to `config.yaml`, `SOUL.md`, `MEMORY.md`, `USER.md`, and working directory files.\n"
+            "- If asked about your configuration or behavior, use `read_file` to inspect relevant configuration or memory files.\n"
+            "- Use `search_memory` for fast full-text search across past sessions and stored preferences.\n\n"
+            f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n\n"
+            "TOOL CALLING PROTOCOL:\n"
+            "To invoke a tool, output a clean JSON codeblock or tool call with this schema:\n"
+            "```json\n"
+            '{"tool": "<tool_name>", "args": {<arguments>}}\n'
+            "```\n"
+            "You can invoke tools multiple times across successive steps until the objective is completed.\n"
+            "When all necessary tool actions are finished, deliver a clear, concise Markdown answer in plain English.\n"
+        )
+        return system_prompt
+
+    def run_agent_turn(self, user_query: str, max_iterations: int = 8) -> str:
+        self._auto_learn_check(user_query)
+
+        # 1. Resolve inline @-references (@file, @folder, @diff)
+        resolved_query, attached_sources = resolve_inline_context_references(
+            user_query,
+            self.guardrail.working_dir,
+            self.guardrail
+        )
+        if attached_sources:
+            console.print(f"[dim cyan][Context] Attached: {', '.join(attached_sources)}[/dim cyan]")
+
+        # 2. Project Context Auto-Loading (.sarathi.md, AGENTS.md, CLAUDE.md, SOUL.md, MEMORY.md, USER.md)
+        memory_dir_path = Path(self.config["paths"]["memory_dir"]).resolve()
+        project_context = load_project_context(self.guardrail.working_dir, memory_dir_path)
+
+        # 3. Dynamic On-Demand Tool & MCP Loading
+        active_tools = self.select_active_tools(resolved_query)
+        loaded_names = list(active_tools.keys())
+        console.print(f"[dim cyan][Dynamic Loader] Active tools ({len(loaded_names)} loaded on demand): {', '.join(loaded_names)}[/dim cyan]")
+        
+        system_prompt = self.build_system_prompt(active_tools, project_context)
+
+        if not self.conversation_history:
+            self.conversation_history.append({"role": "system", "content": system_prompt})
+        else:
+            self.conversation_history[0] = {"role": "system", "content": system_prompt}
+
+        # Index user query in FTS5
+        if hasattr(self, "memory_search"):
+            self.memory_search.index_interaction("user", user_query)
+
+        self.conversation_history.append({"role": "user", "content": resolved_query})
+
+        # Check context threshold warning
+        total_chars = sum(len(m.get("content", "")) for m in self.conversation_history)
+        estimated_tokens = total_chars // 4
+        threshold_tokens = int((self.ctx_size or 16384) * self.config.get("server", {}).get("compaction_threshold", 0.75))
+        if estimated_tokens > threshold_tokens:
+            console.print(f"[dim yellow][Notice] Context is {estimated_tokens}/{self.ctx_size} tokens (>75% capacity). Run '/compress' to compact history and speed up inference.[/dim yellow]")
+
+        try:
+            for step in range(max_iterations):
+                try:
+                    response_stream = self.client.chat.completions.create(
+                        model=self.model_name,
+                        messages=self.conversation_history,
+                        temperature=0.2,
+                        max_tokens=1500,
+                        stream=True
+                    )
+                except APIConnectionError:
+                    err_msg = (
+                        f"\n[bold red][Connection Error][/bold red] Unable to reach the model endpoint at {self.base_url}.\n"
+                        f"[yellow]If using a local model, ensure llama-server is running on port 8080.\n"
+                        f"If using a cloud provider, switch using '/model groq' or '/model openrouter'.[/yellow]\n"
+                    )
+                    console.print(err_msg)
+                    return "Connection to model endpoint failed."
+                except Exception as ex:
+                    console.print(f"\n[bold red]API Error:[/] {ex}\n")
+                    return f"API Error: {ex}"
+
+                full_response = ""
+                printed_prefix = False
+                stream_buffer = ""
+
+                for chunk in response_stream:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        raw_content = chunk.choices[0].delta.content
+                        full_response += raw_content
+                        stream_buffer += raw_content
+
+                        if is_potential_tool_call(stream_buffer):
+                            continue
+
+                        clean_chunk = clean_model_output_for_display(raw_content)
+                        if clean_chunk:
+                            if not printed_prefix:
+                                console.print("\n[bold bright_blue]Sarathi[/bold bright_blue] > ", end="")
+                                printed_prefix = True
+                            print(clean_chunk, end="", flush=True)
+
+                if printed_prefix and not is_potential_tool_call(full_response):
+                    print()
+
+                tool_call = parse_deepseek_or_json_tool_call(full_response)
+
+                if tool_call:
+                    tool_name = tool_call.get("tool")
+                    tool_args = tool_call.get("args", {})
+
+                    # On-demand loading if tool is from an unloaded MCP server
+                    if tool_name not in self.tools:
+                        mcp_srv = find_mcp_server_for_tool(tool_name, list(self.mcp_manager.servers.keys()))
+                        if mcp_srv:
+                            self.ensure_mcp_server_loaded(mcp_srv)
+
+                    if tool_name in self.tools:
+                        console.print(f"\n[bold cyan][Action] -> [bold yellow]{tool_name}[/bold yellow]([dim]{json.dumps(tool_args)}[/dim])[/bold cyan]")
+
+                        try:
+                            validated_args = self.tools[tool_name]["model_class"](**tool_args)
+                            start_t = time.time()
+                            tool_result = self.tools[tool_name]["func"](**validated_args.model_dump())
+                            elapsed = time.time() - start_t
+
+                            console.print(Panel(
+                                str(tool_result), highlight=False,
+                                title=f"[bold green]Result ({elapsed:.3f}s)[/bold green]",
+                                border_style="green"
+                            ))
+
+                            self.conversation_history.append({"role": "assistant", "content": full_response})
+                            self.conversation_history.append({
+                                "role": "user",
+                                "content": (
+                                    f"TOOL RESULT ({tool_name}):\n{tool_result}\n\n"
+                                    "[Instruction: Review the tool result above. If additional actions are needed to fulfill the user's prompt, invoke the next tool. Otherwise, provide a final concise confirmation in plain English.]"
+                                )
+                            })
+                            continue
+                        except SecurityGuardrailError as sge:
+                            console.print(Panel(f"[bold red]{sge}[/bold red]", title="[bold red]Guardrail Triggered[/bold red]"))
+                            self.conversation_history.append({"role": "assistant", "content": full_response})
+                            self.conversation_history.append({"role": "user", "content": f"GUARDRAIL ERROR: {sge}"})
+                            continue
+                        except Exception as e:
+                            console.print(f"[bold red]Tool Execution Error: {e}[/bold red]")
+                            self.conversation_history.append({"role": "assistant", "content": full_response})
+                            self.conversation_history.append({"role": "user", "content": f"TOOL ERROR ({tool_name}): {e}"})
+                            continue
+                    else:
+                        console.print(f"[bold yellow]Tool '{tool_name}' is not registered or available.[/bold yellow]")
+                        self.conversation_history.append({"role": "assistant", "content": full_response})
+                        self.conversation_history.append({"role": "user", "content": f"TOOL ERROR: Tool '{tool_name}' not found."})
+                        continue
+
+                cleaned_final = clean_model_output_for_display(full_response)
+                self.conversation_history.append({"role": "assistant", "content": cleaned_final})
+                if hasattr(self, "memory_search"):
+                    self.memory_search.index_interaction("assistant", cleaned_final)
+                return cleaned_final
+
+        except KeyboardInterrupt:
+            raise
+
+        return "Sarathi reached maximum iteration depth."
