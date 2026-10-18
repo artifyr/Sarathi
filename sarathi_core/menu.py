@@ -139,28 +139,39 @@ def run_interactive_model_menu(options: List[Dict[str, Any]], current_provider: 
         start_idx = max(0, min(selected - half, total - PAGE_SIZE))
         end_idx = min(total, start_idx + PAGE_SIZE)
 
-        lines_count = 5 + (end_idx - start_idx)
-
-        sys.stdout.write(CLEAR_LINE + ESC + '[1;36m[Interactive Model Selector]' + ESC + '[0m ' + ESC + '[2m(Type: Search | ↑/↓: Navigate | Enter/Space: Select)' + ESC + '[0m\n')
-        srch_disp = ('> ' + search_text) if search_text else '(browsing all models)'
-        sys.stdout.write(CLEAR_LINE + ESC + '[33mSearch: ' + ESC + '[1m' + srch_disp + ESC + '[0m ' + ESC + '[2m(' + str(total) + ' models available)[' + ESC + '[0m\n')
-        sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('-' * 75) + ESC + '[0m\n')
-
+        # Precompute lines to render with section headers
+        rendered_rows = []
+        prev_cat = None
         for i in range(start_idx, end_idx):
             opt = active_list[i]
-            p_name = opt.get('display_category') or opt.get('provider', '')
-            m_name = opt.get('model_name', '-')
-            tag = opt.get('tag', '')
-            tag_str = (' ' + ESC + '[35m[' + tag + ']' + ESC + '[0m') if tag else ''
-            is_active = (opt.get('provider') == current_provider and (not current_model or opt.get('model_name') == current_model))
-            active_badge = (' ' + ESC + '[32m(active)' + ESC + '[0m') if is_active else ''
+            cat_name = opt.get('display_category') or opt.get('provider', '').capitalize()
+            if cat_name != prev_cat:
+                rendered_rows.append(('header', cat_name))
+                prev_cat = cat_name
+            rendered_rows.append(('item', i, opt))
 
-            if i == selected:
-                sys.stdout.write(CLEAR_LINE + ' ' + ESC + '[1;36m> [x] ' + f"{p_name:<15}" + ESC + '[0m | ' + ESC + '[1;33m' + f"{m_name:<40}" + ESC + '[0m' + tag_str + active_badge + '\n')
+        lines_count = 4 + len(rendered_rows)
+
+        for row in rendered_rows:
+            if row[0] == 'header':
+                c_title = row[1]
+                sys.stdout.write(CLEAR_LINE + ESC + '[1;34m─── ' + c_title + ' ───' + ESC + '[0m\n')
             else:
-                sys.stdout.write(CLEAR_LINE + '   [ ] ' + f"{p_name:<15}" + ' | ' + ESC + '[2m' + f"{m_name:<40}" + ESC + '[0m' + tag_str + active_badge + '\n')
+                idx = row[1]
+                opt = row[2]
+                p_name = opt.get('display_category') or opt.get('provider', '')
+                m_name = opt.get('model_name', '-')
+                tag = opt.get('tag', '')
+                tag_str = (' ' + ESC + '[35m[' + tag + ']' + ESC + '[0m') if tag else ''
+                is_active = (opt.get('provider') == current_provider and (not current_model or opt.get('model_name') == current_model))
+                active_badge = (' ' + ESC + '[32m(active)' + ESC + '[0m') if is_active else ''
 
-        sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('-' * 75) + ESC + '[0m\n')
+                if idx == selected:
+                    sys.stdout.write(CLEAR_LINE + ' ' + ESC + '[1;36m> [x] ' + f"{m_name:<46}" + ESC + '[0m' + tag_str + active_badge + '\n')
+                else:
+                    sys.stdout.write(CLEAR_LINE + '   [ ] ' + ESC + '[2m' + f"{m_name:<46}" + ESC + '[0m' + tag_str + active_badge + '\n')
+
+        sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('─' * 75) + ESC + '[0m\n')
         sys.stdout.flush()
         last_printed_lines = lines_count
 

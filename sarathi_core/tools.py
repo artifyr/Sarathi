@@ -201,7 +201,9 @@ def firecrawl_web_search(engine, query: str) -> str:
                 return "No results found."
             formatted_output = [f"--- **{item.get('title')}**\n  URL: {item.get('url')}\n  Snippet: {item.get('description', item.get('markdown', ''))[:300]}\n" for item in search_results[:max_results]]
             return "[Firecrawl Search Engine]\n" + "\n".join(formatted_output)
-        return f"Firecrawl API HTTP Error {response.status_code}"
+        if response.status_code == 403:
+            return f"Firecrawl API HTTP Error 403 (Forbidden): The provided Firecrawl API key is either expired, invalid, or does not have permissions for the /v1/search endpoint. Check your key at https://firecrawl.dev"
+        return f"Firecrawl API HTTP Error {response.status_code}: {response.text[:200]}"
     except Exception as e:
         return f"Firecrawl Exception: {str(e)}"
 

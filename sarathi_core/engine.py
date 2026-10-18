@@ -1,4 +1,4 @@
-﻿import os
+import os
 import sys
 import json
 import re
@@ -51,7 +51,12 @@ class SarathiEngine:
         self.model_name = server_cfg.get("model_name", "default")
         self.ctx_size = server_cfg.get("ctx_size", 16384)
         self.active_provider = server_cfg.get("active_provider", "local")
-        self.api_key = self._resolve_api_key(server_cfg.get("api_key", "not-needed"))
+
+        raw_key = server_cfg.get("api_key")
+        if not raw_key or raw_key == "not-needed":
+            prov_cfg = self.config.get("providers", {}).get(self.active_provider, {})
+            raw_key = prov_cfg.get("api_key", "not-needed")
+        self.api_key = self._resolve_api_key(raw_key)
         
         self.cpu_threads = psutil.cpu_count(logical=False) or 4
         
@@ -165,6 +170,7 @@ class SarathiEngine:
         self.config["server"]["base_url"] = self.base_url
         self.config["server"]["ctx_size"] = self.ctx_size
         self.config["server"]["active_provider"] = self.active_provider
+        self.config["server"]["api_key"] = self.api_key
         save_config(self.config)
 
         return (
@@ -631,7 +637,12 @@ class SarathiEngine:
                         self.conversation_history.append({"role": "user", "content": f"TOOL ERROR: Tool '{tool_name}' not found."})
                         continue
 
-                cleaned_final = clean_model_output_for_display(full_response)
+                cleaned_final = clean_model_output_for_display(full_response).strip()
+                if not printed_prefix and cleaned_final:
+                    console.print(f"\n[bold bright_blue]Sarathi[/bold bright_blue] > {cleaned_final}\n")
+                elif printed_prefix:
+                    console.print()
+
                 self.conversation_history.append({"role": "assistant", "content": cleaned_final})
                 if hasattr(self, "memory_search"):
                     self.memory_search.index_interaction("assistant", cleaned_final)

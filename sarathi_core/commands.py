@@ -188,18 +188,18 @@ def cmd_model(engine, args: str, render_header_fn):
                     entry["base_url"] = custom_info["base_url"]
             options.append(entry)
 
-        known_providers = {o["provider"] for o in options}
-        for p_name, p_info in providers.items():
-            if p_name not in known_providers:
-                options.append({
-                    "provider": p_name,
-                    "display_category": p_name.capitalize(),
-                    "model_name": p_info.get("model_name", "-"),
-                    "base_url": p_info.get("base_url", "-"),
-                    "api_key": p_info.get("api_key"),
-                    "ctx_size": p_info.get("ctx_size", 16384),
-                    "tag": "Custom"
-                })
+        category_order = ["Local", "Ollama", "FreeLLM", "Google", "Groq", "Grok / X", "OpenAI", "OpenRouter"]
+        def sort_key(opt):
+            cat = opt.get("display_category", "")
+            try:
+                cat_idx = category_order.index(cat)
+            except ValueError:
+                cat_idx = 99
+            # Place free models first within category
+            is_free = 0 if opt.get("tag") in ("Free", "NVIDIA/Free") else 1
+            return (cat_idx, cat, is_free, opt.get("model_name", ""))
+
+        options.sort(key=sort_key)
 
         selected_opt = run_interactive_model_menu(
             options,

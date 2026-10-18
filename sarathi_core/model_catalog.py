@@ -9,27 +9,30 @@ from rich.prompt import Prompt
 console = Console()
 
 BASE_CATALOG: List[Dict[str, Any]] = [
+    # Local & Ollama
     {"provider": "local", "display_category": "Local", "model_name": "DeepSeek-Coder-V2-Lite-Instruct", "base_url": "http://127.0.0.1:8080/v1", "api_key": "not-needed", "env_key": None, "ctx_size": 16384, "tag": "Local"},
     {"provider": "ollama", "display_category": "Ollama", "model_name": "qwen3.8-27b-uncensored-mtp", "base_url": "https://YOUR-TUNNEL.trycloudflare.com/v1", "api_key": "none-reqd", "env_key": None, "ctx_size": 32768, "tag": "Tunnel"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-max-prime", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-max", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-max", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-27b", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.5-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.5-27b", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3-coder-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3-coder-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
-    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen-2.5-coder-32b-instruct", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "ollama", "display_category": "Ollama", "model_name": "qwen2.5-coder:7b", "base_url": "http://127.0.0.1:11434/v1", "api_key": "none-reqd", "env_key": None, "ctx_size": 32768, "tag": "Local"},
+
+    # FreeLLM (Curated Free AI API Endpoints)
+    {"provider": "freellm", "display_category": "FreeLLM", "model_name": "meta/llama-3.3-70b-instruct", "base_url": "https://integrate.api.nvidia.com/v1", "api_key": "NVIDIA_API_KEY", "env_key": "NVIDIA_API_KEY", "ctx_size": 131072, "tag": "NVIDIA/Free"},
+    {"provider": "freellm", "display_category": "FreeLLM", "model_name": "deepseek-ai/deepseek-r1", "base_url": "https://integrate.api.nvidia.com/v1", "api_key": "NVIDIA_API_KEY", "env_key": "NVIDIA_API_KEY", "ctx_size": 131072, "tag": "NVIDIA/Free"},
+    {"provider": "freellm", "display_category": "FreeLLM", "model_name": "deepseek-ai/deepseek-v3", "base_url": "https://integrate.api.nvidia.com/v1", "api_key": "NVIDIA_API_KEY", "env_key": "NVIDIA_API_KEY", "ctx_size": 131072, "tag": "NVIDIA/Free"},
+    {"provider": "freellm", "display_category": "FreeLLM", "model_name": "mistralai/mistral-large-2-instruct", "base_url": "https://integrate.api.nvidia.com/v1", "api_key": "NVIDIA_API_KEY", "env_key": "NVIDIA_API_KEY", "ctx_size": 131072, "tag": "NVIDIA/Free"},
+    {"provider": "freellm", "display_category": "FreeLLM", "model_name": "nvidia/llama-3.1-nemotron-70b-instruct", "base_url": "https://integrate.api.nvidia.com/v1", "api_key": "NVIDIA_API_KEY", "env_key": "NVIDIA_API_KEY", "ctx_size": 131072, "tag": "NVIDIA/Free"},
+
+    # Google Gemini
+    {"provider": "gemini", "display_category": "Google", "model_name": "gemini-2.0-flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "GEMINI_API_KEY", "env_key": "GEMINI_API_KEY", "ctx_size": 32768, "tag": "Google"},
+    {"provider": "gemini", "display_category": "Google", "model_name": "gemini-1.5-pro", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "GEMINI_API_KEY", "env_key": "GEMINI_API_KEY", "ctx_size": 65536, "tag": "Google"},
+
+    # Groq (Ultra-Fast)
     {"provider": "groq", "display_category": "Groq", "model_name": "llama-3.3-70b-versatile", "base_url": "https://api.groq.com/openai/v1", "api_key": "GROQ_API_KEY", "env_key": "GROQ_API_KEY", "ctx_size": 32768, "tag": "Fast"},
     {"provider": "groq", "display_category": "Groq", "model_name": "llama-3.1-8b-instant", "base_url": "https://api.groq.com/openai/v1", "api_key": "GROQ_API_KEY", "env_key": "GROQ_API_KEY", "ctx_size": 32768, "tag": "UltraFast"},
-    {"provider": "gemini", "display_category": "Gemini", "model_name": "gemini-2.0-flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "GEMINI_API_KEY", "env_key": "GEMINI_API_KEY", "ctx_size": 32768, "tag": "Google"},
-    {"provider": "gemini", "display_category": "Gemini", "model_name": "gemini-1.5-pro", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "GEMINI_API_KEY", "env_key": "GEMINI_API_KEY", "ctx_size": 65536, "tag": "Google"},
-    {"provider": "grok", "display_category": "x Grok", "model_name": "grok-2-latest", "base_url": "https://api.x.ai/v1", "api_key": "XAI_API_KEY", "env_key": "XAI_API_KEY", "ctx_size": 32768, "tag": "xAI"},
+
+    # xAI Grok
+    {"provider": "grok", "display_category": "Grok / X", "model_name": "grok-2-latest", "base_url": "https://api.x.ai/v1", "api_key": "XAI_API_KEY", "env_key": "XAI_API_KEY", "ctx_size": 32768, "tag": "xAI"},
+
+    # OpenAI
     {"provider": "openai", "display_category": "OpenAI", "model_name": "gpt-4o", "base_url": "https://api.openai.com/v1", "api_key": "OPENAI_API_KEY", "env_key": "OPENAI_API_KEY", "ctx_size": 16384, "tag": "OpenAI"},
     {"provider": "openai", "display_category": "OpenAI", "model_name": "gpt-4o-mini", "base_url": "https://api.openai.com/v1", "api_key": "OPENAI_API_KEY", "env_key": "OPENAI_API_KEY", "ctx_size": 32768, "tag": "OpenAI"}
 ]
@@ -103,9 +106,9 @@ def ensure_provider_api_key(engine, option: Dict[str, Any]) -> Optional[str]:
     if env_val and not env_val.startswith('YOUR_'):
         return env_val
 
-    console.print(f"\n[bold yellow][!] API Key / Auth Token required for {disp_name}[/bold yellow]")
-    if prov_id == "puter":
-        console.print("[dim]Get free Puter auth token from https://puter.com/dashboard (or enter token):[/dim]")
+    console.print(f"\n[bold yellow][!] API Key required for {disp_name}[/bold yellow]")
+    if prov_id == "freellm":
+        console.print("[dim]Get free NVIDIA API key from https://build.nvidia.com or freellm.net (or paste key below):[/dim]")
     else:
         console.print(f"[dim]Expected Environment Variable: {env_var_name} or paste your key below:[/dim]")
     try:

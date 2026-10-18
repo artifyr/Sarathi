@@ -21,6 +21,7 @@ sarathi_memory/long_term_memory.json
 chroma_db/
 
 # Local User Configurations & Credentials
+config.yaml
 config.local.yaml
 *.local.yaml
 

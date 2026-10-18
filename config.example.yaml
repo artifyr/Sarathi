@@ -1,5 +1,6 @@
 # ==============================================================================
-# SARATHI CONFIGURATION SPECIFICATION
+# SARATHI CONFIGURATION SPECIFICATION (TEMPLATE / EXAMPLE)
+# Copy this file to config.yaml to configure your endpoints and credentials.
 # ==============================================================================
 
 server:
@@ -16,16 +17,16 @@ providers:
     api_key: not-needed
     ctx_size: 16384
 
+  freellm:
+    base_url: https://integrate.api.nvidia.com/v1
+    model_name: meta/llama-3.3-70b-instruct
+    api_key: NVIDIA_API_KEY
+    ctx_size: 131072
+
   ollama:
     base_url: http://127.0.0.1:11434/v1
     model_name: qwen2.5-coder:7b
     api_key: none-reqd
-    ctx_size: 32768
-
-  puter:
-    base_url: https://api.puter.com/puterai/openai/v1
-    model_name: qwen/qwen3.8-max-prime
-    api_key: PUTER_AUTH_TOKEN
     ctx_size: 32768
 
   openrouter:
@@ -77,3 +78,4 @@ mcp_servers:
 search:
   firecrawl_api_key: FIRECRAWL_API_KEY
   max_results: 5
+

@@ -6,12 +6,12 @@
   <img src="https://img.shields.io/badge/TUI-Rich%20%26%20prompt__toolkit-FF6B6B?style=for-the-badge" alt="TUI" />
   <img src="https://img.shields.io/badge/Protocol-MCP%20Supported-purple?style=for-the-badge" alt="MCP" />
   <img src="https://img.shields.io/badge/RAG-ChromaDB%20%2B%20FastEmbed-blue?style=for-the-badge" alt="RAG" />
-  <img src="https://img.shields.io/badge/Models-460%2B%20OpenRouter%20%2F%20Puter%20%2F%20Local-orange?style=for-the-badge" alt="Models" />
+  <img src="https://img.shields.io/badge/Models-460%2B%20OpenRouter%20%2F%20FreeLLM%20%2F%20Local-orange?style=for-the-badge" alt="Models" />
 </p>
 
 ---
 
-**Sarathi (सारथी)** is an autonomous terminal-based technical systems co-pilot, engineer, and command-line companion. Built for developers and systems operators, Sarathi seamlessly bridges local small language models (via `llama-server` or `ollama`) with free unlimited cloud providers (Puter.js Qwen family) and high-capability models (OpenRouter, Groq, Google Gemini, xAI Grok, OpenAI), dynamic Model Context Protocol (MCP) servers, persistent full-text memory (SQLite FTS5), and live RAG vector search.
+**Sarathi (सारथी)** is an autonomous terminal-based technical systems co-pilot, engineer, and command-line companion. Built for developers and systems operators, Sarathi seamlessly bridges local small language models (via `llama-server` or `ollama`) with free AI APIs curated from FreeLLM.net / NVIDIA NIM, and high-capability cloud providers (OpenRouter, Groq, Google Gemini, xAI Grok, OpenAI), dynamic Model Context Protocol (MCP) servers, persistent full-text memory (SQLite FTS5), and live RAG vector search.
 
 ---
 
@@ -19,10 +19,11 @@
 
 - **Intelligent TUI & Status Gauge**: Built with `Rich` & `prompt_toolkit`. Displays real-time uptime, token usage, dynamic context fill gauge, and active provider badge.
 - **Dynamic Interactive Model Selector (`/model`)**:
+  - Categorized under clean section headers (`Local`, `Ollama`, `FreeLLM`, `Google`, `Groq`, `Grok / X`, `OpenAI`, `OpenRouter`).
   - Up/Down arrow key and PageUp/PageDown navigation with real-time fuzzy/keyword search.
   - One-tap selection with `Enter` or `Spacebar`.
-  - Supports 460+ OpenRouter models (including DeepSeek R1, DeepSeek V3, Claude 3.5 Sonnet, Gemini 2.0, Qwen 2.5 Coder, and free models), Free Unlimited Qwen models via Puter (`qwen3.8-max-prime`, `qwen3.8-flash`, `qwen3.8-max`, `qwen3.7-plus`, `qwen3.6-27b`, `qwen-2.5-coder-32b`, etc.), Groq, Google Gemini, xAI Grok, OpenAI, Local llama-server, and Ollama tunnels.
-  - Interactive API key & token setup: prompts and securely persists missing API keys and Puter auth tokens to `config.yaml` on first use.
+  - Supports 460+ OpenRouter models (including DeepSeek R1, DeepSeek V3, Claude 3.5 Sonnet, Gemini 2.0, Qwen 2.5 Coder, and free models), FreeLLM APIs (Meta Llama 3.3 70B, DeepSeek R1/V3, Mistral Large 2, Nemotron), Google Gemini, Groq, xAI Grok, OpenAI, Local llama-server, and Ollama tunnels.
+  - Interactive API key & token setup: prompts and securely persists missing API keys to `config.yaml` on first use.
 - **Dynamic Tool Calling & Auto-Alias Parsing**:
   - Automatically formats tool calling schemas for both local and cloud models.
   - Robust Pydantic argument resolution with fuzzy alias mapping (e.g., `file_path`, `path`, `filepath`, `filename`).
@@ -46,7 +47,8 @@
 ```text
 Sarathi/
 ├── sarathi.py                 # Main application CLI entrypoint
-├── config.yaml                # Sanitized template configuration (git-safe)
+├── config.example.yaml        # Clean template configuration for git
+├── config.yaml                # Active runtime configuration (ignored by git)
 ├── SOUL.md                    # Core persona, system instructions, and boundaries
 ├── requirements.txt           # Python package dependencies
 ├── .gitignore                 # Configured git exclusions (keys, db, cache)
@@ -114,7 +116,11 @@ pip install -r requirements.txt
 ```
 
 ### 3. Configuration
-Copy `config.yaml` to configure your endpoints and keys (or let Sarathi prompt you interactively on first launch):
+Copy `config.example.yaml` to `config.yaml` to configure your endpoints and keys (or let Sarathi prompt you interactively on first launch):
+
+```powershell
+cp config.example.yaml config.yaml
+```
 
 ```yaml
 server:
@@ -128,10 +134,10 @@ providers:
     base_url: http://127.0.0.1:8080/v1
     model_name: DeepSeek-Coder-V2-Lite-Instruct
     api_key: not-needed
-  puter:
-    base_url: https://api.puter.com/puterai/openai/v1
-    model_name: qwen/qwen3.8-max-prime
-    api_key: PUTER_AUTH_TOKEN
+  freellm:
+    base_url: https://integrate.api.nvidia.com/v1
+    model_name: meta/llama-3.3-70b-instruct
+    api_key: NVIDIA_API_KEY
   openrouter:
     base_url: https://openrouter.ai/api/v1
     model_name: meta-llama/llama-3.3-70b-instruct
