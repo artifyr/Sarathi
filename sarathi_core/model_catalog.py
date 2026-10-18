@@ -11,6 +11,20 @@ console = Console()
 BASE_CATALOG: List[Dict[str, Any]] = [
     {"provider": "local", "display_category": "Local", "model_name": "DeepSeek-Coder-V2-Lite-Instruct", "base_url": "http://127.0.0.1:8080/v1", "api_key": "not-needed", "env_key": None, "ctx_size": 16384, "tag": "Local"},
     {"provider": "ollama", "display_category": "Ollama", "model_name": "qwen3.8-27b-uncensored-mtp", "base_url": "https://YOUR-TUNNEL.trycloudflare.com/v1", "api_key": "none-reqd", "env_key": None, "ctx_size": 32768, "tag": "Tunnel"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-max-prime", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.8-max", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-max", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.7-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-27b", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.6-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.5-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3.5-27b", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3-coder-flash", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen3-coder-plus", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
+    {"provider": "puter", "display_category": "Qwen (puter.js)", "model_name": "qwen/qwen-2.5-coder-32b-instruct", "base_url": "https://api.puter.com/puterai/openai/v1", "api_key": "PUTER_AUTH_TOKEN", "env_key": "PUTER_AUTH_TOKEN", "ctx_size": 32768, "tag": "Free/Puter"},
     {"provider": "groq", "display_category": "Groq", "model_name": "llama-3.3-70b-versatile", "base_url": "https://api.groq.com/openai/v1", "api_key": "GROQ_API_KEY", "env_key": "GROQ_API_KEY", "ctx_size": 32768, "tag": "Fast"},
     {"provider": "groq", "display_category": "Groq", "model_name": "llama-3.1-8b-instant", "base_url": "https://api.groq.com/openai/v1", "api_key": "GROQ_API_KEY", "env_key": "GROQ_API_KEY", "ctx_size": 32768, "tag": "UltraFast"},
     {"provider": "gemini", "display_category": "Gemini", "model_name": "gemini-2.0-flash", "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/", "api_key": "GEMINI_API_KEY", "env_key": "GEMINI_API_KEY", "ctx_size": 32768, "tag": "Google"},
@@ -85,12 +99,15 @@ def ensure_provider_api_key(engine, option: Dict[str, Any]) -> Optional[str]:
     if curr_key and curr_key != env_var_name and not curr_key.startswith('YOUR_') and curr_key not in ('not-needed', 'none-reqd'):
         return curr_key
 
-    env_val = os.getenv('OPENROUTER_API_KEY' if prov_id == 'openrouter' else os.getenv(str(env_var_name), '')).strip()
+    env_val = os.getenv(str(env_var_name), '').strip()
     if env_val and not env_val.startswith('YOUR_'):
         return env_val
 
-    console.print(f"\n[bold yellow][!] API Key required for {disp_name}[/bold yellow]")
-    console.print(f"[dim]Expected Environment Variable: {env_var_name} or paste your key below:[/dim]")
+    console.print(f"\n[bold yellow][!] API Key / Auth Token required for {disp_name}[/bold yellow]")
+    if prov_id == "puter":
+        console.print("[dim]Get free Puter auth token from https://puter.com/dashboard (or enter token):[/dim]")
+    else:
+        console.print(f"[dim]Expected Environment Variable: {env_var_name} or paste your key below:[/dim]")
     try:
         user_key = Prompt.ask(f"[bold cyan]Paste {env_var_name}[/bold cyan]", password=True)
         user_key = user_key.strip()
@@ -109,7 +126,7 @@ def ensure_provider_api_key(engine, option: Dict[str, Any]) -> Optional[str]:
             }
         else:
             providers[prov_id]['model_name'] = option['model_name']
-            providers[prov_id]['mpi_key'] = user_key
+            providers[prov_id]['api_key'] = user_key
 
         from sarathi_core.config_manager import save_config
         save_config(engine.config)
