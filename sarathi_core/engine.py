@@ -493,9 +493,9 @@ class SarathiEngine:
             "To invoke a tool, output a clean JSON codeblock or tool call with this schema:\n"
             "```json\n"
             '{"tool": "<tool_name>", "args": {<arguments>}}\n'
-            "```\n"
             "You can invoke tools multiple times across successive steps until the objective is completed.\n"
-            "When all necessary tool actions are finished, deliver a clear, concise Markdown answer in plain English.\n"
+            "OUTPUT FORMATTING MANDATE:\n"
+            "Deliver your final answers strictly in clean plain text. Do NOT use Markdown formatting (no # headings, no **bold**, no *italics*, no inline `backticks`, and no markdown bullet symbols).\n"
         )
         return system_prompt
 
