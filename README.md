@@ -19,26 +19,32 @@
 
 - **Intelligent TUI & Status Gauge**: Built with `Rich` & `prompt_toolkit`. Displays real-time uptime, token usage, dynamic context fill gauge, and active provider badge.
 - **Dynamic Interactive Model Selector (`/model`)**:
-  - Categorized under clean section headers (`Local`, `Ollama`, `FreeLLM`, `Google`, `Groq`, `Grok / X`, `OpenAI`, `OpenRouter`).
-  - Up/Down arrow key and PageUp/PageDown navigation with real-time fuzzy/keyword search.
+  - Unified model list with smooth, in-place terminal rendering powered by `rich.live`.
+  - Arrow key and PageUp/PageDown navigation with real-time keyword filtering.
   - One-tap selection with `Enter` or `Spacebar`.
-  - Supports 460+ OpenRouter models (including DeepSeek R1, DeepSeek V3, Claude 3.5 Sonnet, Gemini 2.0, Qwen 2.5 Coder, and free models), FreeLLM APIs (Meta Llama 3.3 70B, DeepSeek R1/V3, Mistral Large 2, Nemotron), Google Gemini, Groq, xAI Grok, OpenAI, Local llama-server, and Ollama tunnels.
-  - Interactive API key & token setup: prompts and securely persists missing API keys to `config.yaml` on first use.
+  - Supports 460+ models across OpenRouter, FreeLLM / NVIDIA NIM endpoints, Google Gemini, Groq, xAI Grok, OpenAI, local servers, Ollama tunnels, and local Strata deployments.
+  - Interactive API key setup: prompts and securely persists missing API keys to `config.yaml` on first use.
+- **TinyJuice Token & Context Optimization Engine**:
+  - Automatically compresses all tool outputs, error traces, and attached files before they enter the model context.
+  - Truncates verbose intermediate log dumps while preserving key headers and tail execution status.
+  - Collapses redundant whitespace and strips unnecessary code comments while keeping compiler and linter directives intact.
+  - Integrates with the `/compress [force]` command to compact conversation history and reduce token overhead by 30% to 50%.
 - **Dynamic Tool Calling & Auto-Alias Parsing**:
-  - Automatically formats tool calling schemas for both local and cloud models.
+  - Formats tool calling schemas for both local and cloud models.
   - Robust Pydantic argument resolution with fuzzy alias mapping (e.g., `file_path`, `path`, `filepath`, `filename`).
+  - Includes autonomous `set_cwd` capability allowing the model to dynamically update the active working directory and security guardrail boundary in response to natural language commands.
 - **Full-Text Persistent Memory (`/memory`)**:
   - SQLite FTS5 database storing indexed conversation turns and system facts.
   - Curated markdown profiles in `sarathi_memory/`: `SOUL.md` (persona & core rules), `USER.md` (preferences), and `MEMORY.md` (persistent facts).
 - **Model Context Protocol (MCP) Support (`/mcp`)**:
   - Connects to stdio MCP servers on-demand.
-  - Comes bundled with `git_inspector` (repo status, commit logs, branches) and `system_monitor` (CPU/RAM telemetry, disk usage).
+  - Bundled with `git_inspector` (repo status, commit logs, branches), `system_monitor` (CPU/RAM telemetry, disk usage), and configurable external MCP tools (such as `strata_mcp`).
 - **RAG & Drag-and-Drop Ingestion (`/ingest`)**:
   - Drag and drop documents (PDF, DOCX, TXT, MD, code) directly into the terminal prompt to vectorize into ChromaDB using FastEmbed embeddings.
 - **Custom Skills & Python Tools (`/skills`, `/tools`)**:
   - Write and execute automated workflows and dynamic python tools saved directly to `sarathi_memory/`.
 - **Context Compaction & Session Reset (`/compress`, `/new`, `/clear`)**:
-  - Summarizes message history to reclaim context window tokens when approaching threshold limits.
+  - Compresses message history to reclaim context window tokens when approaching threshold limits.
 
 ---
 
@@ -63,6 +69,7 @@ Sarathi/
 │   ├── ingestion.py           # LangChain & ChromaDB vector ingestion
 │   ├── mcp_client.py          # Model Context Protocol stdio client
 │   ├── memory.py              # SQLite FTS5 full-text indexing engine
+│   ├── tinyjuice.py           # Token & context optimization compression engine
 │   ├── tool_parser.py         # Multi-format LLM tool call parser
 │   ├── tool_selector.py       # Intent-driven on-demand dynamic tool loader
 │   └── tools.py               # Built-in Pydantic system tools & file utils
@@ -179,7 +186,7 @@ python sarathi.py
 | `/cwd [path]` | View or update safe working directory for guardrails |
 | `/skills` | List all saved procedural skills in `sarathi_memory/skills` |
 | `/tools` | List all registered system, custom, and MCP tools |
-| `/compress` | Compress conversation history into an executive summary to free tokens |
+| `/compress [force]` | Compress conversation history using TinyJuice and summaries to reclaim tokens |
 | `/new` | Reset current conversation, clear context, and refresh screen |
 | `/clear` | Clear terminal screen while preserving history |
 | `/help` | Display command help reference |
