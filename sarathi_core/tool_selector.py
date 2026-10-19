@@ -1,7 +1,7 @@
 import re
 from typing import Dict, Any, Optional, List, Set
 
-CORE_ALWAYS_ON = {'read_file', 'write_file', 'list_files', 'get_runtime_info'}
+CORE_ALWAYS_ON = {'read_file', 'write_file', 'list_files', 'get_runtime_info', 'set_cwd'}
 
 # Known profiles for on-demand MCP servers
 MCP_SERVER_PROFILES = {
@@ -21,6 +21,7 @@ TOOL_TRIGGERS = {
     ('skill', 'workflow', 'teach', 'procedure', 'how to'): {'create_skill', 'list_skills', 'read_skill'},
     ('custom tool', 'dynamic tool', 'create tool', 'new tool', 'python tool'): {'create_dynamic_tool'},
     ('web', 'search web', 'google', 'browse', 'online', 'internet', 'url', 'http', 'latest news'): {'web_search'},
+    ('cwd', 'working directory', 'change directory', 'set directory', 'cd ', 'switch directory', 'change path'): {'set_cwd'},
     ('cylinder', 'cylinders', 'dasd', 'mainframe', '3390'): {'cyl_to_gb', 'gb_to_cyl'},
     ('git', 'commit', 'branch', 'repo', 'repository', 'status', 'diff', 'log', 'stash'): {'git_status', 'git_log', 'git_branch'},
     ('cpu', 'ram', 'memory usage', 'disk', 'hardware', 'system usage', 'snapshot', 'partitions', 'storage'): {'cpu_memory_snapshot', 'disk_usage'},

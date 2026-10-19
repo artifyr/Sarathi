@@ -39,6 +39,9 @@ class WriteFileInput(BaseModel):
     file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to write or update.")
     content: str = Field(validation_alias=AliasChoices("content", "text", "data", "body"), description="Full text content to write into the file.")
 
+class SetCwdInput(BaseModel):
+    directory_path: str = Field(validation_alias=AliasChoices("directory_path", "path", "dir", "cwd", "folder"), description="Target directory path to switch the working directory and guardrail to.")
+
 class RuntimeInfoInput(BaseModel):
     pass
 
@@ -133,6 +136,19 @@ def create_dynamic_tool(engine, tool_name: str, description: str, python_code: s
         f.write(python_code)
         
     return f"Dynamic tool written to {valid_path}. Sarathi can now execute this module."
+
+def set_cwd(engine, directory_path: str) -> str:
+    """Updates the active working directory and security guardrail dynamically."""
+    from sarathi_core.config_manager import save_config
+    target_path = directory_path.strip().strip('"').strip("'")
+    try:
+        new_dir = engine.guardrail.set_working_dir(target_path)
+        engine.working_dir = str(new_dir)
+        engine.config["paths"]["working_dir"] = str(new_dir)
+        save_config(engine.config)
+        return f"Working directory successfully updated to '{new_dir}'. Security guardrail is now active in this scope."
+    except Exception as e:
+        return f"Error setting working directory: {e}"
 
 def list_files(engine, directory_path: str = ".") -> str:
     target = directory_path if directory_path != "." else engine.config["paths"]["working_dir"]

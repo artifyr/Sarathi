@@ -291,15 +291,16 @@ def cmd_cwd(engine, args: str, render_header_fn):
     except Exception as e:
         console.print(f"\n[bold red]Error updating CWD: {e}[/bold red]\n")
 
-@commands.register("/compress", "Compresses conversation history into a concise summary to free up context window.")
+@commands.register("/compress", "Compresses conversation history using TinyJuice and summaries: /compress [force]")
 def cmd_compress(engine, args: str, render_header_fn):
-    with console.status("[cyan]Compressing conversation context...[/cyan]"):
-        result = engine.compress_context()
+    force = "force" in args.lower()
+    with console.status("[cyan]Compressing conversation context with TinyJuice...[/cyan]"):
+        result = engine.compress_context(force=force)
     render_header_fn(engine)
     if result.get("success"):
-        console.print(f"\n[bold green][OK] Context compressed successfully![/bold green]")
+        console.print(f"\n[bold green][OK] Context compressed successfully via TinyJuice![/bold green]")
         console.print(f"  - Messages: {result.get('orig_messages')} -> {result.get('new_messages')}")
-        console.print(f"  - Est. Tokens: {result.get('orig_tokens')} -> {result.get('new_tokens')} ([cyan]-{result.get('saved_tokens')} tokens saved[/cyan])\n")
+        console.print(f"  - Est. Tokens: {result.get('orig_tokens')} -> {result.get('new_tokens')} ([cyan]-{result.get('saved_tokens')} tokens saved, {result.get('reduction_pct', 0):.1f}% reduction[/cyan])\n")
     else:
         console.print(f"\n[bold yellow]{result.get('message', 'No compression needed.')}[/bold yellow]\n")
 

@@ -86,6 +86,8 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
         except Exception:
             pass
 
+    from sarathi_core.tinyjuice import tiny_juice
+
     # 3. Handle explicit @file:<path>
     file_prefix_pattern = r"@file:([^\s]+)"
     for match in re.finditer(file_prefix_pattern, user_query):
@@ -94,9 +96,10 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
             valid_path = guardrail.validate_path(raw_path)
             if valid_path.is_file():
                 content = valid_path.read_text(encoding="utf-8", errors="ignore")
-                # Truncate if very large
-                snippet = content[:10000]
-                if len(content) > 10000:
+                # Compress with TinyJuice (collapse excess whitespace and truncate huge outputs)
+                comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
+                snippet = comp["compressed_text"][:10000]
+                if len(comp["compressed_text"]) > 10000:
                     snippet += "\n...[truncated remainder of file]..."
                 attached_sections.append(f"### [ATTACHED FILE: {valid_path.name}]\n```\n{snippet}\n```")
                 attached_sources.append(f"@file:{raw_path}")
@@ -113,8 +116,9 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
             candidate = guardrail.validate_path(token)
             if candidate.is_file() and f"@file:{token}" not in attached_sources and f"@{token}" not in attached_sources:
                 content = candidate.read_text(encoding="utf-8", errors="ignore")
-                snippet = content[:10000]
-                if len(content) > 10000:
+                comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
+                snippet = comp["compressed_text"][:10000]
+                if len(comp["compressed_text"]) > 10000:
                     snippet += "\n...[truncated remainder of file]..."
                 attached_sections.append(f"### [ATTACHED FILE: {candidate.name}]\n```\n{snippet}\n```")
                 attached_sources.append(f"@{token}")

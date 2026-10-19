@@ -32,10 +32,10 @@ from sarathi_core.tool_parser import (
 )
 from sarathi_core.tools import (
     update_memory, search_memory, create_skill, create_dynamic_tool,
-    list_files, read_file, write_file, get_runtime_info, firecrawl_web_search,
+    list_files, read_file, write_file, set_cwd, get_runtime_info, firecrawl_web_search,
     list_skills, read_skill, cyl_to_gb, gb_to_cyl,
     SaveMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
-    ListFilesInput, ReadFileInput, WriteFileInput, RuntimeInfoInput, WebSearchInput,
+    ListFilesInput, ReadFileInput, WriteFileInput, SetCwdInput, RuntimeInfoInput, WebSearchInput,
     ListSkillsInput, ReadSkillInput, CylToGbInput, GbToCylInput
 )
 
@@ -228,6 +228,7 @@ class SarathiEngine:
         self.register_tool("list_files", "Lists directory files safely inside CWD.", ListFilesInput, lambda **kw: list_files(self, **kw))
         self.register_tool("read_file", "Reads file content safely (e.g., config.yaml, SOUL.md, MEMORY.md, USER.md).", ReadFileInput, lambda **kw: read_file(self, **kw))
         self.register_tool("write_file", "Writes or updates any editable file with automatic backup.", WriteFileInput, lambda **kw: write_file(self, **kw))
+        self.register_tool("set_cwd", "Switches the active working directory and updates the security guardrail boundary to target folder.", SetCwdInput, lambda **kw: set_cwd(self, **kw))
         self.register_tool("get_runtime_info", "Reads system date, time, and telemetry.", RuntimeInfoInput, lambda **kw: get_runtime_info(self, **kw))
         self.register_tool("web_search", "Executes web search via Firecrawl API.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
         self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
@@ -406,12 +407,15 @@ class SarathiEngine:
             "content": "Understood. Prior conversation history has been compressed. Key facts, modified files, and system state are retained. Ready for your next command."
         })
 
+        from sarathi_core.tinyjuice import tiny_juice
+
         for rm in recent_messages:
             c = rm.get("content", "")
-            # Truncate giant prior tool results in recent messages to save context
-            if len(c) > 2000:
-                c = c[:2000] + "\n...[truncated historical tool output to conserve tokens]"
-            compressed_history.append({"role": rm.get("role", "user"), "content": c})
+            # Apply TinyJuice compression to retain context without bloat
+            comp_c = tiny_juice.compress(c, collapse_whitespace=True, max_tool_lines=20)["compressed_text"]
+            if len(comp_c) > 2000:
+                comp_c = comp_c[:2000] + "\n...[truncated historical tool output to conserve tokens]"
+            compressed_history.append({"role": rm.get("role", "user"), "content": comp_c})
 
         self.conversation_history = compressed_history
 
@@ -486,6 +490,7 @@ class SarathiEngine:
         system_prompt += (
             "SELF-DIAGNOSIS & CAPABILITIES:\n"
             "- You have full read/write access to `config.yaml`, `SOUL.md`, `MEMORY.md`, `USER.md`, and working directory files.\n"
+            "- To change the active working directory or guardrail boundary at runtime upon user request, call the `set_cwd` tool with `{\"directory_path\": \"<target_path>\"}`.\n"
             "- If asked about your configuration or behavior, use `read_file` to inspect relevant configuration or memory files.\n"
             "- Use `search_memory` for fast full-text search across past sessions and stored preferences.\n\n"
             f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n\n"
@@ -612,24 +617,32 @@ class SarathiEngine:
                                 border_style="green"
                             ))
 
+                            from sarathi_core.tinyjuice import tiny_juice
+                            comp_res = tiny_juice.compress(str(tool_result), collapse_whitespace=True, max_tool_lines=25)
+                            compressed_tool_result = comp_res["compressed_text"]
+
                             self.conversation_history.append({"role": "assistant", "content": full_response})
                             self.conversation_history.append({
                                 "role": "user",
                                 "content": (
-                                    f"TOOL RESULT ({tool_name}):\n{tool_result}\n\n"
+                                    f"TOOL RESULT ({tool_name}):\n{compressed_tool_result}\n\n"
                                     "[Instruction: Review the tool result above. If additional actions are needed to fulfill the user's prompt, invoke the next tool. Otherwise, provide a final concise confirmation in plain English.]"
                                 )
                             })
                             continue
                         except SecurityGuardrailError as sge:
                             console.print(Panel(f"[bold red]{sge}[/bold red]", title="[bold red]Guardrail Triggered[/bold red]"))
+                            from sarathi_core.tinyjuice import tiny_juice
+                            sge_clean = tiny_juice.compress(str(sge), collapse_whitespace=True)["compressed_text"]
                             self.conversation_history.append({"role": "assistant", "content": full_response})
-                            self.conversation_history.append({"role": "user", "content": f"GUARDRAIL ERROR: {sge}"})
+                            self.conversation_history.append({"role": "user", "content": f"GUARDRAIL ERROR: {sge_clean}"})
                             continue
                         except Exception as e:
                             console.print(f"[bold red]Tool Execution Error: {e}[/bold red]")
+                            from sarathi_core.tinyjuice import tiny_juice
+                            err_clean = tiny_juice.compress(str(e), collapse_whitespace=True)["compressed_text"]
                             self.conversation_history.append({"role": "assistant", "content": full_response})
-                            self.conversation_history.append({"role": "user", "content": f"TOOL ERROR ({tool_name}): {e}"})
+                            self.conversation_history.append({"role": "user", "content": f"TOOL ERROR ({tool_name}): {err_clean}"})
                             continue
                     else:
                         console.print(f"[bold yellow]Tool '{tool_name}' is not registered or available.[/bold yellow]")
