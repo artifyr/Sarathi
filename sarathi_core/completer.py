@@ -23,6 +23,7 @@ class SarathiCommandCompleter(Completer):
                 "remove": "Remove an MCP server and unregister tools (e.g. /mcp remove <name>)"
             },
             "/model": {
+                "strata": "Strata local server preset (qwen3.8-flash-next-coder-iq1_m)",
                 "local": "Local llama-server preset (DeepSeek-Coder-V2-Lite-Instruct)",
                 "openrouter": "OpenRouter preset (meta-llama/llama-3.3-70b-instruct)",
                 "groq": "Groq cloud preset (llama-3.3-70b-versatile)",

@@ -77,6 +77,11 @@ def run_interactive_model_menu(options: List[Dict[str, Any]], current_provider: 
     if not sys.stdin.isatty():
         return None
 
+    from rich.live import Live
+    from rich.console import Console, Group
+    from rich.text import Text
+
+    console = Console()
     search_text = ''
     active_list = options
     selected = 0
@@ -85,19 +90,12 @@ def run_interactive_model_menu(options: List[Dict[str, Any]], current_provider: 
         if opt.get('provider') == current_provider:
             if current_model and opt.get('model_name') == current_model:
                 selected = idx
-                break;
+                break
             elif not current_model:
                 selected = idx
                 break
 
-    ESC = chr(27)
-    HIDE_CURSOR = ESC + '[?25l'
-    SHOW_CURSOR = ESC + '[?25h'
-    UP_LINE = ESC + 'A'
-    CLEAR_LINE = ESC + '[2K\r'
     PAGE_SIZE = 14
-
-    last_printed_lines = 0
 
     def refilter():
         nonlocal active_list, selected
@@ -117,107 +115,96 @@ def run_interactive_model_menu(options: List[Dict[str, Any]], current_provider: 
             active_list = filtered
         selected = max(0, min(selected, len(active_list) - 1)) if active_list else 0
 
-    def render_menu(first: bool = False):
-        nonlocal last_printed_lines
+    def build_renderable() -> Group:
         total = len(active_list)
-
-        if not first and last_printed_lines > 0:
-            sys.stdout.write(UP_LINE * last_printed_lines)
+        lines = []
 
         if total == 0:
-            display_lines = 5
-            sys.stdout.write(CLEAR_LINE + ESC + '[1;36m[Interactive Model Selector]' + ESC + '[0m ' + ESC + '[2m(Type to search | Esc to exit)' + ESC + '[0m\n')
-            sys.stdout.write(CLEAR_LINE + ESC + '[33mSearch: ' + ESC + '[1m' + search_text + ESC + '[0m\n')
-            sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('-' * 75) + ESC + '[0m\n')
-            sys.stdout.write(CLEAR_LINE  + '   ' + ESC + '[31mNo models found matching search. Press Backspace to reset.[0m\n')
-            sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('-' * 75) + ESC + '[0m\n')
-            sys.stdout.flush()
-            last_printed_lines = display_lines
-            return
+            lines.append(Text.assemble(('[Interactive Model Selector] ', 'bold cyan'), ('(Type to search | Esc to exit)', 'dim')))
+            lines.append(Text.assemble(('Search: ', 'bold yellow'), (search_text, 'bold white')))
+            lines.append(Text('─' * 75, style='dim'))
+            lines.append(Text('   No models found matching search. Press Backspace to reset.', style='bold red'))
+            lines.append(Text('─' * 75, style='dim'))
+            return Group(*lines)
 
         half = PAGE_SIZE // 2
         start_idx = max(0, min(selected - half, total - PAGE_SIZE))
         end_idx = min(total, start_idx + PAGE_SIZE)
 
-        # Precompute lines to render with section headers
-        rendered_rows = []
-        prev_cat = None
+        lines.append(Text.assemble(('[Interactive Model Selector] ', 'bold cyan'), ('(Type: Search | ↑/↓: Navigate | Enter/Space: Select | Esc: Exit)', 'dim')))
+        srch_disp = ('> ' + search_text) if search_text else '(browsing all models)'
+        lines.append(Text.assemble(('Search: ', 'bold yellow'), (srch_disp, 'bold white'), (f' ({total} models available)', 'dim')))
+        lines.append(Text('─' * 75, style='dim'))
+
         for i in range(start_idx, end_idx):
             opt = active_list[i]
-            cat_name = opt.get('display_category') or opt.get('provider', '').capitalize()
-            if cat_name != prev_cat:
-                rendered_rows.append(('header', cat_name))
-                prev_cat = cat_name
-            rendered_rows.append(('item', i, opt))
+            p_name = opt.get('provider', '')
+            m_name = opt.get('model_name', '-')
+            tag = opt.get('tag', '')
+            is_active = (opt.get('provider') == current_provider and (not current_model or opt.get('model_name') == current_model))
 
-        lines_count = 4 + len(rendered_rows)
-
-        for row in rendered_rows:
-            if row[0] == 'header':
-                c_title = row[1]
-                sys.stdout.write(CLEAR_LINE + ESC + '[1;34m─── ' + c_title + ' ───' + ESC + '[0m\n')
+            parts = []
+            if i == selected:
+                parts.append((' > [x] ', 'bold cyan'))
+                parts.append((f"{m_name:<46}", 'bold cyan'))
             else:
-                idx = row[1]
-                opt = row[2]
-                p_name = opt.get('display_category') or opt.get('provider', '')
-                m_name = opt.get('model_name', '-')
-                tag = opt.get('tag', '')
-                tag_str = (' ' + ESC + '[35m[' + tag + ']' + ESC + '[0m') if tag else ''
-                is_active = (opt.get('provider') == current_provider and (not current_model or opt.get('model_name') == current_model))
-                active_badge = (' ' + ESC + '[32m(active)' + ESC + '[0m') if is_active else ''
+                parts.append(('   [ ] ', 'dim'))
+                parts.append((f"{m_name:<46}", 'white'))
 
-                if idx == selected:
-                    sys.stdout.write(CLEAR_LINE + ' ' + ESC + '[1;36m> [x] ' + f"{m_name:<46}" + ESC + '[0m' + tag_str + active_badge + '\n')
-                else:
-                    sys.stdout.write(CLEAR_LINE + '   [ ] ' + ESC + '[2m' + f"{m_name:<46}" + ESC + '[0m' + tag_str + active_badge + '\n')
+            if p_name:
+                parts.append((f" ({p_name})", 'dim'))
+            if tag:
+                parts.append((f" [{tag}]", 'magenta'))
+            if is_active:
+                parts.append((' (active)', 'bold green'))
 
-        sys.stdout.write(CLEAR_LINE + ESC + '[2m' + ('─' * 75) + ESC + '[0m\n')
-        sys.stdout.flush()
-        last_printed_lines = lines_count
+            lines.append(Text.assemble(*parts))
 
-    sys.stdout.write(HIDE_CURSOR)
-    sys.stdout.flush()
+        lines.append(Text('─' * 75, style='dim'))
+        return Group(*lines)
+
+    chosen_model: Optional[Dict[str, Any]] = None
+
     try:
-        render_menu(first=True)
-        while True:
-            key = get_key_windows() if os.name == 'nt' else get_key_unix()
-            total = len(active_list)
+        with Live(build_renderable(), console=console, transient=True, auto_refresh=False) as live:
+            while True:
+                key = get_key_windows() if os.name == 'nt' else get_key_unix()
+                total = len(active_list)
 
-            if key == 'up':
-                if total > 0:
-                    selected = (selected - 1) % total
-                    render_menu()
-            elif key == 'down':
-                if total > 0:
-                    selected = (selected + 1) % total
-                    render_menu()
-            elif key == 'page_up':
-                if total > 0:
-                    selected = max(0, selected - 10)
-                    render_menu()
-            elif key == 'page_down':
-                if total > 0:
-                    selected = min(total - 1, selected + 10)
-                    render_menu()
-            elif key in ('enter', 'space'):
-                if total > 0:
-                    sys.stdout.write(SHOW_CURSOR + '\n')
-                    sys.stdout.flush()
-                    return active_list[selected]
-            elif key == 'backspace':
-                if search_text:
-                    search_text = search_text[:-1]
+                if key == 'up':
+                    if total > 0:
+                        selected = (selected - 1) % total
+                        live.update(build_renderable(), refresh=True)
+                elif key == 'down':
+                    if total > 0:
+                        selected = (selected + 1) % total
+                        live.update(build_renderable(), refresh=True)
+                elif key == 'page_up':
+                    if total > 0:
+                        selected = max(0, selected - 10)
+                        live.update(build_renderable(), refresh=True)
+                elif key == 'page_down':
+                    if total > 0:
+                        selected = min(total - 1, selected + 10)
+                        live.update(build_renderable(), refresh=True)
+                elif key in ('enter', 'space'):
+                    if total > 0:
+                        chosen_model = active_list[selected]
+                        break
+                elif key == 'backspace':
+                    if search_text:
+                        search_text = search_text[:-1]
+                        refilter()
+                        live.update(build_renderable(), refresh=True)
+                elif key.startswith('char='):
+                    char_val = key.split('char=', 1)[1]
+                    search_text += char_val
                     refilter()
-                    render_menu()
-            elif key.startswith('char='):
-                char_val = key.split('char=', 1)[1]
-                search_text += char_val
-                refilter()
-                render_menu()
-            elif key in ('escape', 'interrupt'):
-                sys.stdout.write(SHOW_CURSOR + '\n')
-                sys.stdout.flush()
-                return None
-    finally:
-        sys.stdout.write(SHOW_CURSOR)
-        sys.stdout.flush()
+                    live.update(build_renderable(), refresh=True)
+                elif key in ('escape', 'interrupt'):
+                    chosen_model = None
+                    break
+    except KeyboardInterrupt:
+        chosen_model = None
+
+    return chosen_model

@@ -11,6 +11,12 @@ server:
   compaction_threshold: 0.75
 
 providers:
+  strata:
+    base_url: http://127.0.0.1:8080/v1
+    model_name: qwen3.8-flash-next-coder-iq1_m
+    api_key: not-needed
+    ctx_size: 65536
+
   local:
     base_url: http://127.0.0.1:8080/v1
     model_name: DeepSeek-Coder-V2-Lite-Instruct
@@ -66,6 +72,10 @@ paths:
   working_dir: .
 
 mcp_servers:
+  strata_mcp:
+    command: python
+    args: ["d:\\Strata\\tools\\strata_mcp.py"]
+
   git_inspector:
     command: python
     args:

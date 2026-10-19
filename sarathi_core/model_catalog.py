@@ -9,7 +9,8 @@ from rich.prompt import Prompt
 console = Console()
 
 BASE_CATALOG: List[Dict[str, Any]] = [
-    # Local & Ollama
+    # Local, Strata & Ollama
+    {"provider": "strata", "display_category": "Strata", "model_name": "qwen3.8-flash-next-coder-iq1_m", "base_url": "http://127.0.0.1:8080/v1", "api_key": "not-needed", "env_key": None, "ctx_size": 65536, "tag": "Strata"},
     {"provider": "local", "display_category": "Local", "model_name": "DeepSeek-Coder-V2-Lite-Instruct", "base_url": "http://127.0.0.1:8080/v1", "api_key": "not-needed", "env_key": None, "ctx_size": 16384, "tag": "Local"},
     {"provider": "ollama", "display_category": "Ollama", "model_name": "qwen3.8-27b-uncensored-mtp", "base_url": "https://YOUR-TUNNEL.trycloudflare.com/v1", "api_key": "none-reqd", "env_key": None, "ctx_size": 32768, "tag": "Tunnel"},
     {"provider": "ollama", "display_category": "Ollama", "model_name": "qwen2.5-coder:7b", "base_url": "http://127.0.0.1:11434/v1", "api_key": "none-reqd", "env_key": None, "ctx_size": 32768, "tag": "Local"},

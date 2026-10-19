@@ -188,16 +188,10 @@ def cmd_model(engine, args: str, render_header_fn):
                     entry["base_url"] = custom_info["base_url"]
             options.append(entry)
 
-        category_order = ["Local", "Ollama", "FreeLLM", "Google", "Groq", "Grok / X", "OpenAI", "OpenRouter"]
         def sort_key(opt):
-            cat = opt.get("display_category", "")
-            try:
-                cat_idx = category_order.index(cat)
-            except ValueError:
-                cat_idx = 99
-            # Place free models first within category
+            # Place free models first, then alphabetical by model name
             is_free = 0 if opt.get("tag") in ("Free", "NVIDIA/Free") else 1
-            return (cat_idx, cat, is_free, opt.get("model_name", ""))
+            return (is_free, opt.get("model_name", "").lower())
 
         options.sort(key=sort_key)
 
@@ -237,7 +231,6 @@ def cmd_model(engine, args: str, render_header_fn):
         console.print(f"  - Context Size: {engine.ctx_size}")
         
         table = Table(title="Available Catalog Models", border_style="cyan")
-        table.add_column("Category", style="bold cyan")
         table.add_column("Model Name", style="yellow")
         table.add_column("Provider", style="green")
         table.add_column("Context", style="dim")
@@ -246,7 +239,6 @@ def cmd_model(engine, args: str, render_header_fn):
         for opt in options:
             is_act = (engine.active_provider == opt["provider"] and engine.model_name == opt["model_name"])
             table.add_row(
-                opt.get("display_category", opt["provider"]),
                 opt["model_name"],
                 f"{opt['provider']} {('(active)' if is_act else '')}",
                 str(opt["ctx_size"]),
