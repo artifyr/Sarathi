@@ -5,6 +5,7 @@ import shlex
 from pathlib import Path
 from rich.console import Console
 from rich.table import Table
+from rich.panel import Panel
 from sarathi_core.config_manager import save_config
 from sarathi_core.guardrail import SecurityGuardrailError
 
@@ -391,11 +392,11 @@ def cmd_ui(engine, args: str, render_header_fn):
 
     console.print(Panel(
         f"[bold cyan]Sarathi Web Gateway & Glassmorphic Dashboard Online[/bold cyan]\n\n"
-        f"• Local Dashboard: [bold white]http://127.0.0.1:{port}/[/bold white]\n"
-        f"• Real-time WebSocket: [dim]ws://127.0.0.1:{port}/ws/agent[/dim]\n"
-        f"• REST API Docs: [dim]http://127.0.0.1:{port}/docs[/dim]\n\n"
+        f"- Local Dashboard: [bold white]http://127.0.0.1:{port}/[/bold white]\n"
+        f"- Real-time WebSocket: [dim]ws://127.0.0.1:{port}/ws/agent[/dim]\n"
+        f"- REST API Docs: [dim]http://127.0.0.1:{port}/docs[/dim]\n\n"
         f"[dim green]Running headlessly in the background. Open http://127.0.0.1:{port}/ in your browser.[/dim green]",
-        title="[bold cyan]🚀 Web Dashboard Started[/bold cyan]",
+        title="[bold cyan][Web Dashboard Online][/bold cyan]",
         border_style="cyan",
         expand=False
     ))
