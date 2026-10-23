@@ -375,6 +375,32 @@ def cmd_security(engine, args: str, render_header_fn):
     save_config(engine.config)
     console.print(f"\n[bold green]Security Guardrail mode set to '{arg.upper()}'.[/bold green]\n")
 
+@commands.register("/ui", "Launches the Sarathi Modern Glassmorphic Web Dashboard: /ui [port]")
+def cmd_ui(engine, args: str, render_header_fn):
+    import threading
+    port = 7700
+    if args.strip().isdigit():
+        port = int(args.strip())
+
+    def start_srv():
+        from sarathi_gateway.server import run_gateway_server
+        run_gateway_server(host="127.0.0.1", port=port)
+
+    t = threading.Thread(target=start_srv, daemon=True)
+    t.start()
+
+    console.print(Panel(
+        f"[bold cyan]Sarathi Web Gateway & Glassmorphic Dashboard Online[/bold cyan]\n\n"
+        f"• Local Dashboard: [bold white]http://127.0.0.1:{port}/[/bold white]\n"
+        f"• Real-time WebSocket: [dim]ws://127.0.0.1:{port}/ws/agent[/dim]\n"
+        f"• REST API Docs: [dim]http://127.0.0.1:{port}/docs[/dim]\n\n"
+        f"[dim green]Running headlessly in the background. Open http://127.0.0.1:{port}/ in your browser.[/dim green]",
+        title="[bold cyan]🚀 Web Dashboard Started[/bold cyan]",
+        border_style="cyan",
+        expand=False
+    ))
+
+
 @commands.register("/skills", "Lists active markdown skills.")
 def cmd_skills(engine, args: str, render_header_fn):
     from sarathi_core.tools import list_skills

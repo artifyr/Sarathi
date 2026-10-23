@@ -89,6 +89,18 @@ def render_dashboard(engine):
     console.print(Panel(dashboard_text, border_style="cyan", expand=True))
 
 def main():
+    if "--daemon" in sys.argv or "--server" in sys.argv or "-d" in sys.argv:
+        port = 7700
+        for idx, arg in enumerate(sys.argv):
+            if arg in ["--port", "-p"] and idx + 1 < len(sys.argv):
+                try:
+                    port = int(sys.argv[idx + 1])
+                except ValueError:
+                    pass
+        from sarathi_gateway.server import run_gateway_server
+        run_gateway_server(host="127.0.0.1", port=port)
+        return
+
     os.system('cls' if os.name == 'nt' else 'clear')
     console.print(BANNER)
     console.print("[dim cyan]Initializing Sarathi Core Engine & Loading System Context...[/dim cyan]\n")

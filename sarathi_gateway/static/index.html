@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sarathi Co-Pilot │ Autonomous Command Center</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            --bg: #090d16;
+            --surface: rgba(15, 23, 42, 0.75);
+            --surface-border: rgba(56, 189, 248, 0.18);
+            --accent: #00e5ff;
+            --accent-glow: rgba(0, 229, 255, 0.35);
+            --text-primary: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --code-bg: rgba(2, 6, 23, 0.85);
+            --danger: #f43f5e;
+            --warning: #f59e0b;
+            --success: #10b981;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        body {
+            background-color: var(--bg);
+            background-image: 
+                radial-gradient(circle at 15% 20%, rgba(0, 229, 255, 0.08) 0%, transparent 40%),
+                radial-gradient(circle at 85% 80%, rgba(56, 189, 248, 0.06) 0%, transparent 45%);
+            color: var(--text-primary);
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* Glassmorphism Header */
+        header {
+            background: var(--surface);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border-bottom: 1px solid var(--surface-border);
+            padding: 12px 24px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .brand-logo {
+            width: 32px;
+            height: 32px;
+            background: linear-gradient(135deg, #00e5ff, #0284c7);
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            color: #000;
+            box-shadow: 0 0 16px var(--accent-glow);
+        }
+
+        .brand-title {
+            font-weight: 700;
+            font-size: 1.15rem;
+            letter-spacing: -0.02em;
+            background: linear-gradient(120deg, #ffffff 40%, var(--accent));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .badges {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        .badge {
+            background: rgba(2, 6, 23, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 20px;
+            padding: 4px 12px;
+            font-size: 0.78rem;
+            font-family: 'JetBrains Mono', monospace;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background: var(--success);
+            border-radius: 50%;
+            box-shadow: 0 0 8px var(--success);
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.85); }
+        }
+
+        /* Main Workspace Layout */
+        .main-container {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Sidebar Telemetry & Facts */
+        .sidebar {
+            width: 320px;
+            background: var(--surface);
+            backdrop-filter: blur(14px);
+            border-right: 1px solid var(--surface-border);
+            display: flex;
+            flex-direction: column;
+            padding: 18px;
+            gap: 20px;
+            overflow-y: auto;
+        }
+
+        .panel-heading {
+            font-size: 0.8rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--text-secondary);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+
+        .stat-card {
+            background: rgba(2, 6, 23, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            border-radius: 10px;
+            padding: 12px 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .stat-label {
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+        }
+
+        .stat-value {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.88rem;
+            color: #fff;
+            word-break: break-all;
+        }
+
+        .memory-list {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+
+        .memory-item {
+            background: rgba(2, 6, 23, 0.45);
+            border-left: 2px solid var(--accent);
+            padding: 8px 10px;
+            border-radius: 0 6px 6px 0;
+            font-size: 0.78rem;
+            color: #cbd5e1;
+        }
+
+        /* Chat Workspace */
+        .chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .messages-pane {
+            flex: 1;
+            overflow-y: auto;
+            padding: 24px 32px;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            scroll-behavior: smooth;
+        }
+
+        .msg-bubble {
+            max-width: 85%;
+            padding: 16px 20px;
+            border-radius: 12px;
+            line-height: 1.55;
+            font-size: 0.93rem;
+            position: relative;
+            animation: fadeIn 0.25s ease-out;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(6px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        .msg-user {
+            align-self: flex-end;
+            background: linear-gradient(135deg, rgba(2, 132, 199, 0.4), rgba(14, 165, 233, 0.2));
+            border: 1px solid rgba(56, 189, 248, 0.3);
+            color: #fff;
+            border-bottom-right-radius: 2px;
+        }
+
+        .msg-assistant {
+            align-self: flex-start;
+            background: var(--surface);
+            backdrop-filter: blur(12px);
+            border: 1px solid var(--surface-border);
+            color: var(--text-primary);
+            border-bottom-left-radius: 2px;
+            white-space: pre-wrap;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+        }
+
+        .tool-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: rgba(245, 158, 11, 0.15);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            color: #fbbf24;
+            padding: 4px 10px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-family: 'JetBrains Mono', monospace;
+            margin-bottom: 8px;
+        }
+
+        /* Interactive HITL Modal Card */
+        .hitl-modal {
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(20px);
+            border: 1px solid var(--warning);
+            box-shadow: 0 0 30px rgba(245, 158, 11, 0.2);
+            border-radius: 12px;
+            padding: 20px;
+            margin: 12px 0;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            animation: glowIn 0.3s ease;
+        }
+
+        @keyframes glowIn {
+            from { transform: scale(0.96); opacity: 0; }
+            to { transform: scale(1); opacity: 1; }
+        }
+
+        .hitl-title {
+            color: var(--warning);
+            font-size: 0.92rem;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .hitl-cmd {
+            background: var(--code-bg);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 6px;
+            padding: 10px 14px;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+            color: #38bdf8;
+            word-break: break-all;
+        }
+
+        .hitl-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 4px;
+        }
+
+        .btn {
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            border: none;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn-approve {
+            background: #10b981;
+            color: #000;
+        }
+
+        .btn-approve:hover {
+            background: #34d399;
+            box-shadow: 0 0 14px rgba(16, 185, 129, 0.4);
+        }
+
+        .btn-always {
+            background: rgba(56, 189, 248, 0.2);
+            border: 1px solid rgba(56, 189, 248, 0.4);
+            color: #38bdf8;
+        }
+
+        .btn-deny {
+            background: rgba(244, 63, 94, 0.2);
+            border: 1px solid rgba(244, 63, 94, 0.4);
+            color: #f43f5e;
+        }
+
+        /* Input Bar */
+        .input-bar-container {
+            padding: 16px 32px 24px;
+            background: linear-gradient(180deg, transparent, rgba(9, 13, 22, 0.8) 40%);
+        }
+
+        .input-box-wrapper {
+            background: var(--surface);
+            backdrop-filter: blur(16px);
+            border: 1px solid var(--surface-border);
+            border-radius: 12px;
+            padding: 6px 12px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+            transition: border-color 0.2s;
+        }
+
+        .input-box-wrapper:focus-within {
+            border-color: var(--accent);
+            box-shadow: 0 0 20px var(--accent-glow);
+        }
+
+        .chat-input {
+            flex: 1;
+            background: transparent;
+            border: none;
+            color: #fff;
+            font-size: 0.95rem;
+            padding: 8px;
+            outline: none;
+        }
+
+        .send-btn {
+            background: var(--accent);
+            color: #000;
+            font-weight: 700;
+            border: none;
+            border-radius: 8px;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: transform 0.15s, box-shadow 0.15s;
+        }
+
+        .send-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 16px var(--accent-glow);
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <div class="brand">
+            <div class="brand-logo">S</div>
+            <div>
+                <div class="brand-title">Sarathi Co-Pilot</div>
+                <div style="font-size: 0.72rem; color: var(--text-secondary);">Autonomous Agentic Systems Hub</div>
+            </div>
+        </div>
+
+        <div class="badges">
+            <div class="badge"><div class="status-dot"></div> <span id="gateway-status">Connected</span></div>
+            <div class="badge" id="model-badge">Model: Loading...</div>
+            <div class="badge" id="security-badge">Security: Moderate</div>
+        </div>
+    </header>
+
+    <div class="main-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div>
+                <div class="panel-heading">Active Environment</div>
+                <div class="stat-card">
+                    <div class="stat-label">Model Endpoint</div>
+                    <div class="stat-value" id="endpoint-display">...</div>
+                    <div class="stat-label" style="margin-top: 6px;">Working Directory</div>
+                    <div class="stat-value" id="cwd-display" style="font-size: 0.75rem;">...</div>
+                </div>
+            </div>
+
+            <div>
+                <div class="panel-heading">
+                    <span>Learned Facts & Memory</span>
+                    <button class="btn btn-deny" style="padding: 2px 8px; font-size: 0.7rem;" onclick="clearMemory()">Wipe</button>
+                </div>
+                <div class="memory-list" id="memory-container">
+                    <div style="font-size: 0.75rem; color: var(--text-secondary); text-align: center; padding: 12px;">Loading memory facts...</div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Chat Pane -->
+        <main class="chat-container">
+            <div class="messages-pane" id="messages">
+                <div class="msg-bubble msg-assistant">
+Hello! I am Sarathi, your autonomous technical co-pilot. You can run commands, search project context, query Hybrid RAG, browse documentation, or inspect repositories. How can I assist you?
+                </div>
+            </div>
+
+            <div class="input-bar-container">
+                <div class="input-box-wrapper">
+                    <input type="text" id="user-input" class="chat-input" placeholder="Ask Sarathi anything or request tool executions..." autocomplete="off">
+                    <button class="send-btn" id="send-button" onclick="sendMessage()">➤</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wsUrl = `${wsProtocol}//${window.location.host}/ws/agent`;
+        let ws = null;
+        let currentAssistantBubble = null;
+
+        function connectWebSocket() {
+            ws = new WebSocket(wsUrl);
+
+            ws.onopen = () => {
+                document.getElementById('gateway-status').innerText = 'Connected';
+                fetchStatus();
+                fetchMemory();
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+
+                if (data.type === 'token') {
+                    if (!currentAssistantBubble) {
+                        currentAssistantBubble = createMessageBubble('msg-assistant', '');
+                    }
+                    currentAssistantBubble.innerText += data.payload.token;
+                    scrollBottom();
+                } else if (data.type === 'tool_call') {
+                    createToolCallBadge(data.payload.tool, data.payload.args);
+                } else if (data.type === 'hitl_request') {
+                    createHITLModal(data.payload);
+                } else if (data.type === 'final_answer') {
+                    currentAssistantBubble = null;
+                    fetchMemory();
+                } else if (data.type === 'error') {
+                    createMessageBubble('msg-assistant', `⚠️ Error: ${data.payload.error}`);
+                    currentAssistantBubble = null;
+                }
+            };
+
+            ws.onclose = () => {
+                document.getElementById('gateway-status').innerText = 'Reconnecting...';
+                setTimeout(connectWebSocket, 2000);
+            };
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch('/api/status');
+                const data = await res.json();
+                document.getElementById('model-badge').innerText = `Model: ${data.active_model}`;
+                document.getElementById('security-badge').innerText = `Security: ${data.security_mode.toUpperCase()}`;
+                document.getElementById('endpoint-display').innerText = data.base_url;
+                document.getElementById('cwd-display').innerText = data.working_dir;
+            } catch (e) {}
+        }
+
+        async function fetchMemory() {
+            try {
+                const res = await fetch('/api/memory');
+                const data = await res.json();
+                const container = document.getElementById('memory-container');
+                container.innerHTML = '';
+                const facts = Object.entries(data.system_memory || {});
+                if (facts.length === 0) {
+                    container.innerHTML = '<div style="font-size: 0.75rem; color: var(--text-secondary); text-align: center; padding: 12px;">No learned facts stored yet.</div>';
+                    return;
+                }
+                facts.forEach(([k, v]) => {
+                    const item = document.createElement('div');
+                    item.className = 'memory-item';
+                    item.innerHTML = `<strong>${k}:</strong> ${v}`;
+                    container.appendChild(item);
+                });
+            } catch (e) {}
+        }
+
+        async function clearMemory() {
+            if (confirm('Clear all learned facts from Sarathi system memory?')) {
+                await fetch('/api/memory/clear', { method: 'POST' });
+                fetchMemory();
+            }
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('user-input');
+            const text = input.value.trim();
+            if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+            createMessageBubble('msg-user', text);
+            input.value = '';
+            currentAssistantBubble = null;
+
+            ws.send(JSON.stringify({ type: 'query', query: text }));
+            scrollBottom();
+        }
+
+        document.getElementById('user-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') sendMessage();
+        });
+
+        function createMessageBubble(className, text) {
+            const container = document.getElementById('messages');
+            const bubble = document.createElement('div');
+            bubble.className = `msg-bubble ${className}`;
+            bubble.innerText = text;
+            container.appendChild(bubble);
+            scrollBottom();
+            return bubble;
+        }
+
+        function createToolCallBadge(toolName, args) {
+            const container = document.getElementById('messages');
+            const badge = document.createElement('div');
+            badge.className = 'tool-badge';
+            badge.innerHTML = `⚡ Executing: <strong>${toolName}</strong>`;
+            container.appendChild(badge);
+            scrollBottom();
+        }
+
+        function createHITLModal(payload) {
+            const container = document.getElementById('messages');
+            const modal = document.createElement('div');
+            modal.className = 'hitl-modal';
+            modal.id = `hitl-${payload.approval_id}`;
+
+            modal.innerHTML = `
+                <div class="hitl-title">⚠️ Security Confirmation Required (HITL)</div>
+                <div style="font-size: 0.8rem; color: var(--text-secondary);">Sarathi requested execution of a restricted shell operation:</div>
+                <div class="hitl-cmd">${payload.command || payload.tool}</div>
+                <div style="font-size: 0.78rem; color: #f43f5e;">Category: ${payload.category} (${payload.reason})</div>
+                <div class="hitl-actions">
+                    <button class="btn btn-approve" onclick="respondHITL('${payload.approval_id}', true, 'once')">Approve Once</button>
+                    <button class="btn btn-always" onclick="respondHITL('${payload.approval_id}', true, 'always')">Always Allow</button>
+                    <button class="btn btn-deny" onclick="respondHITL('${payload.approval_id}', false, 'deny')">Deny</button>
+                </div>
+            `;
+            container.appendChild(modal);
+            scrollBottom();
+        }
+
+        function respondHITL(approvalId, approved, mode) {
+            const elem = document.getElementById(`hitl-${approvalId}`);
+            if (elem) {
+                elem.innerHTML = `<div style="font-size: 0.82rem; color: ${approved ? '#10b981' : '#f43f5e'};">
+                    ${approved ? '✓ Operation Approved (' + mode + ')' : '✕ Operation Denied by User'}
+                </div>`;
+            }
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({
+                    type: 'hitl_response',
+                    approval_id: approvalId,
+                    approved: approved,
+                    mode: mode
+                }));
+            }
+        }
+
+        function scrollBottom() {
+            const pane = document.getElementById('messages');
+            pane.scrollTop = pane.scrollHeight;
+        }
+
+        window.onload = connectWebSocket;
+    </script>
+</body>
+</html>

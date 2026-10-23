@@ -617,6 +617,27 @@ class SarathiEngine:
                 needs_confirmation = False
 
             if needs_confirmation:
+                # If an external HITL callback is attached (e.g. WebSocket / Web UI), use it
+                if hasattr(self, "hitl_callback") and callable(self.hitl_callback):
+                    res = self.hitl_callback(tool_name, cmd_str, cat, reason, tool_args)
+                    if isinstance(res, tuple):
+                        approved, resp_type = res
+                    else:
+                        approved = bool(res)
+                        resp_type = "y" if approved else "n"
+
+                    decision = "APPROVED_ONCE" if approved else "DENIED"
+                    self.guardrail.log_audit_event(
+                        tool_name=tool_name,
+                        tool_args=tool_args,
+                        decision=decision,
+                        reason=reason,
+                        user_response=resp_type
+                    )
+                    if approved:
+                        return True, "User approved command execution."
+                    return False, "Execution cancelled by user via remote interface."
+
                 cat_display = f"[bold red]{cat} ({reason})[/bold red]" if cat == "DANGEROUS" else f"[dim yellow]{cat} ({reason})[/dim yellow]"
                 console.print(Panel(
                     f"[bold yellow]Tool:[/bold yellow] [cyan]run_command[/cyan]\n"
@@ -744,13 +765,18 @@ class SarathiEngine:
                 full_response = ""
                 for chunk in response_stream:
                     if chunk.choices and chunk.choices[0].delta.content:
-                        full_response += chunk.choices[0].delta.content
+                        token_delta = chunk.choices[0].delta.content
+                        full_response += token_delta
+                        if hasattr(self, "token_callback") and callable(self.token_callback):
+                            self.token_callback(token_delta)
 
                 tool_call = parse_deepseek_or_json_tool_call(full_response)
 
                 if tool_call:
                     tool_name = tool_call.get("tool")
                     tool_args = tool_call.get("args", {})
+                    if hasattr(self, "tool_callback") and callable(self.tool_callback):
+                        self.tool_callback(tool_name, tool_args)
 
                     # On-demand loading if tool is from an unloaded MCP server
                     if tool_name not in self.tools:
