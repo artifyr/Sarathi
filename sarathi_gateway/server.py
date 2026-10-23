@@ -170,10 +170,18 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                     _pending_approvals[app_id]["result"] = (app_val, app_mode)
                     _pending_approvals[app_id]["event"].set()
 
+            elif msg_type in ["stop", "cancel", "abort"]:
+                if eng.cancellation_event:
+                    eng.cancellation_event.set()
+                msg_queue.put({"type": "stopped", "payload": {"message": "Generation stopped."}})
+
             elif msg_type == "query":
                 query_text = data.get("query", "").strip()
                 if not query_text:
                     continue
+
+                cancel_evt = threading.Event()
+                eng.cancellation_event = cancel_evt
 
                 def run_turn_in_thread():
                     with _engine_lock:
@@ -189,6 +197,7 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                             eng.token_callback = None
                             eng.tool_callback = None
                             eng.hitl_callback = None
+                            eng.cancellation_event = None
 
                 await loop.run_in_executor(None, run_turn_in_thread)
 

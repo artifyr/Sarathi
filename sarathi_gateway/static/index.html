@@ -22,14 +22,13 @@
             --text-secondary: #b4b4b4;    /* Muted secondary text */
             --text-tertiary: #808080;     /* Meta & placeholders */
             
-            --accent: #10a37f;            /* OpenWebUI Green / subtle teal */
+            --accent: #10a37f;            /* OpenWebUI Green */
             --accent-hover: #1a7f64;
             --accent-soft: rgba(16, 163, 127, 0.15);
             
             --danger: #ef4444;
             --danger-bg: rgba(239, 68, 68, 0.12);
             --warning: #f59e0b;
-            --warning-bg: rgba(245, 158, 11, 0.12);
             
             --radius-sm: 8px;
             --radius-md: 12px;
@@ -156,7 +155,6 @@
             align-items: center;
         }
 
-        /* Telemetry Card */
         .info-card {
             background: var(--bg-card);
             border: 1px solid var(--border-subtle);
@@ -191,7 +189,6 @@
             white-space: nowrap;
         }
 
-        /* Learned Memory List */
         .memory-scroll {
             display: flex;
             flex-direction: column;
@@ -199,15 +196,6 @@
             flex: 1;
             overflow-y: auto;
             padding-right: 2px;
-        }
-
-        .memory-scroll::-webkit-scrollbar {
-            width: 4px;
-        }
-
-        .memory-scroll::-webkit-scrollbar-thumb {
-            background: #333;
-            border-radius: 4px;
         }
 
         .memory-item {
@@ -257,7 +245,6 @@
             position: relative;
         }
 
-        /* Top Header Bar */
         header.chat-header {
             height: 52px;
             min-height: 52px;
@@ -320,7 +307,7 @@
             padding: 32px 0;
             display: flex;
             flex-direction: column;
-            gap: 24px;
+            gap: 28px;
         }
 
         .message-row {
@@ -357,14 +344,16 @@
             font-size: 0.95rem;
         }
 
-        .avatar-user {
-            background: #2f2f2f;
-            color: var(--text-primary);
+        .message-content-wrapper {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 0;
         }
 
         .message-body {
-            flex: 1;
-            line-height: 1.65;
+            line-height: 1.68;
             font-size: 0.93rem;
             color: var(--text-primary);
             overflow-wrap: break-word;
@@ -386,7 +375,41 @@
             justify-content: flex-end;
         }
 
-        /* Tool Execution Badge */
+        /* Response Action Bar (Copy, Retry, Feedback icons like ChatGPT / Grok) */
+        .response-actions {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            margin-top: 4px;
+            opacity: 0.85;
+            transition: var(--transition);
+        }
+
+        .action-icon-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-tertiary);
+            padding: 5px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: var(--transition);
+            position: relative;
+        }
+
+        .action-icon-btn:hover {
+            background: #262626;
+            color: var(--text-primary);
+        }
+
+        .action-icon-btn svg {
+            width: 15px;
+            height: 15px;
+        }
+
+        /* Tool Badge */
         .tool-badge {
             display: inline-flex;
             align-items: center;
@@ -398,16 +421,16 @@
             border-radius: var(--radius-sm);
             font-size: 0.75rem;
             font-family: 'JetBrains Mono', monospace;
-            margin-bottom: 8px;
+            margin-bottom: 4px;
         }
 
-        /* OpenWebUI Style HITL Confirmation Card */
+        /* HITL Confirmation Card */
         .hitl-card {
             background: #1f1f1f;
             border: 1px solid #3a3a3a;
             border-radius: var(--radius-md);
             padding: 16px;
-            margin: 12px 0;
+            margin: 10px 0;
             display: flex;
             flex-direction: column;
             gap: 12px;
@@ -482,7 +505,7 @@
         }
 
         /* ----------------------------------------------------
-           BOTTOM INPUT AREA (OpenWebUI Pill Bar)
+           BOTTOM INPUT AREA (OpenWebUI Pill Bar & Morphing Stop Button)
            ---------------------------------------------------- */
         .input-outer-container {
             width: 100%;
@@ -522,6 +545,7 @@
             color: var(--text-tertiary);
         }
 
+        /* Morphing Send / Stop Button */
         .send-btn-circle {
             width: 36px;
             height: 36px;
@@ -534,7 +558,7 @@
             align-items: center;
             justify-content: center;
             cursor: pointer;
-            transition: var(--transition);
+            transition: transform 0.15s ease, background 0.2s ease;
         }
 
         .send-btn-circle:hover {
@@ -542,11 +566,23 @@
             transform: scale(1.05);
         }
 
-        .send-btn-circle:disabled {
-            background: #404040;
-            color: #737373;
-            cursor: not-allowed;
-            transform: none;
+        /* State: Stop Generating (Square Stop icon inside black/white circle like ChatGPT/Grok) */
+        .send-btn-circle.is-generating {
+            background: #ffffff;
+            color: #000000;
+            animation: pulse-ring 1.8s infinite;
+        }
+
+        @keyframes pulse-ring {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.4); }
+            50% { box-shadow: 0 0 0 6px rgba(255, 255, 255, 0); }
+        }
+
+        .stop-square-icon {
+            width: 12px;
+            height: 12px;
+            background: #000000;
+            border-radius: 2px;
         }
 
         .input-footer {
@@ -556,7 +592,30 @@
             margin-top: 8px;
         }
 
-        /* Scrollbar styling */
+        /* Toast notification */
+        .copy-toast {
+            position: fixed;
+            bottom: 24px;
+            left: 50%;
+            transform: translateX(-50%) translateY(20px);
+            background: #252525;
+            border: 1px solid #444;
+            color: #fff;
+            padding: 8px 16px;
+            border-radius: var(--radius-full);
+            font-size: 0.8rem;
+            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+            opacity: 0;
+            pointer-events: none;
+            transition: var(--transition);
+            z-index: 100;
+        }
+
+        .copy-toast.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(0);
+        }
+
         ::-webkit-scrollbar {
             width: 6px;
             height: 6px;
@@ -639,21 +698,32 @@
         <div class="messages-scroll" id="messages">
             <div class="message-row">
                 <div class="avatar avatar-sarathi">रथ</div>
-                <div class="message-body">Hello! I am Sarathi, your autonomous technical co-pilot. I can execute shell commands with security confirmation, perform surgical file edits, search project memory using Hybrid RAG, browse documentation URLs, and manage MCP tools.
+                <div class="message-content-wrapper">
+                    <div class="message-body">Hello! I am Sarathi, your autonomous technical co-pilot. I can execute shell commands with security confirmation, perform surgical file edits, search project memory using Hybrid RAG, browse documentation URLs, and manage MCP tools.
 
 How can I help you today?</div>
+                    <div class="response-actions">
+                        <button class="action-icon-btn" onclick="copyRowText(this)" title="Copy response">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
 
-        <!-- OpenWebUI Pill Input Form -->
+        <!-- OpenWebUI Pill Input Form with Morphing Send/Stop Button -->
         <div class="input-outer-container">
             <div class="input-bar">
                 <input type="text" id="user-input" class="input-field" placeholder="Send a message or request an autonomous action..." autocomplete="off">
-                <button class="send-btn-circle" id="send-btn" onclick="sendMessage()" title="Send message">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <button class="send-btn-circle" id="send-stop-btn" onclick="handleSendOrStop()" title="Send message">
+                    <svg id="arrow-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                         <line x1="12" y1="19" x2="12" y2="5"></line>
                         <polyline points="5 12 12 5 19 12"></polyline>
                     </svg>
+                    <div id="stop-icon" class="stop-square-icon" style="display: none;"></div>
                 </button>
             </div>
             <div class="input-footer">
@@ -662,11 +732,55 @@ How can I help you today?</div>
         </div>
     </main>
 
+    <div class="copy-toast" id="copy-toast">Copied to clipboard</div>
+
     <script>
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${wsProtocol}//${window.location.host}/ws/agent`;
         let ws = null;
+        
+        let isGenerating = false;
         let currentAssistantBody = null;
+        let lastUserQuery = '';
+
+        function setGeneratingState(generating) {
+            isGenerating = generating;
+            const btn = document.getElementById('send-stop-btn');
+            const arrowIcon = document.getElementById('arrow-icon');
+            const stopIcon = document.getElementById('stop-icon');
+
+            if (generating) {
+                btn.classList.add('is-generating');
+                btn.title = "Stop generating";
+                arrowIcon.style.display = 'none';
+                stopIcon.style.display = 'block';
+            } else {
+                btn.classList.remove('is-generating');
+                btn.title = "Send message";
+                arrowIcon.style.display = 'block';
+                stopIcon.style.display = 'none';
+            }
+        }
+
+        function handleSendOrStop() {
+            if (isGenerating) {
+                stopGeneration();
+            } else {
+                sendMessage();
+            }
+        }
+
+        function stopGeneration() {
+            if (ws && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'stop' }));
+            }
+            setGeneratingState(false);
+            if (currentAssistantBody) {
+                currentAssistantBody.innerText += "\n[Stopped by user]";
+                attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
+                currentAssistantBody = null;
+            }
+        }
 
         function connectWebSocket() {
             ws = new WebSocket(wsUrl);
@@ -691,16 +805,28 @@ How can I help you today?</div>
                 } else if (data.type === 'hitl_request') {
                     appendHITLCard(data.payload);
                 } else if (data.type === 'final_answer') {
+                    if (currentAssistantBody) {
+                        attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
+                    }
                     currentAssistantBody = null;
+                    setGeneratingState(false);
                     fetchMemory();
+                } else if (data.type === 'stopped') {
+                    setGeneratingState(false);
+                    if (currentAssistantBody) {
+                        attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
+                        currentAssistantBody = null;
+                    }
                 } else if (data.type === 'error') {
                     appendAssistantRow(`Error: ${data.payload.error}`);
                     currentAssistantBody = null;
+                    setGeneratingState(false);
                 }
             };
 
             ws.onclose = () => {
                 document.getElementById('header-status').innerText = 'Reconnecting...';
+                setGeneratingState(false);
                 setTimeout(connectWebSocket, 2000);
             };
         }
@@ -749,27 +875,80 @@ How can I help you today?</div>
             container.innerHTML = `
                 <div class="message-row">
                     <div class="avatar avatar-sarathi">रथ</div>
-                    <div class="message-body">Chat session reset. How can I assist you?</div>
+                    <div class="message-content-wrapper">
+                        <div class="message-body">Chat session reset. How can I assist you?</div>
+                    </div>
                 </div>
             `;
             currentAssistantBody = null;
+            setGeneratingState(false);
         }
 
-        function sendMessage() {
+        function sendMessage(customQuery = null) {
             const input = document.getElementById('user-input');
-            const text = input.value.trim();
+            const text = (customQuery !== null) ? customQuery : input.value.trim();
             if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
 
+            lastUserQuery = text;
             appendUserRow(text);
-            input.value = '';
+            if (customQuery === null) {
+                input.value = '';
+            }
             currentAssistantBody = null;
+            setGeneratingState(true);
 
             ws.send(JSON.stringify({ type: 'query', query: text }));
             scrollBottom();
         }
 
+        function retryLastTurn(btnElem) {
+            if (isGenerating) return;
+            const queryToRetry = lastUserQuery || "Please regenerate your response.";
+            // Remove current assistant row
+            const row = btnElem.closest('.message-row');
+            if (row) {
+                row.remove();
+            }
+            sendMessage(queryToRetry);
+        }
+
+        function copyRowText(btnElem) {
+            const row = btnElem.closest('.message-content-wrapper');
+            if (!row) return;
+            const body = row.querySelector('.message-body');
+            if (!body) return;
+            
+            const textToCopy = body.innerText;
+            navigator.clipboard.writeText(textToCopy).then(() => {
+                showToast("Copied response to clipboard");
+            }).catch(() => {
+                // Fallback
+                const ta = document.createElement('textarea');
+                ta.value = textToCopy;
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                document.body.removeChild(ta);
+                showToast("Copied response to clipboard");
+            });
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById('copy-toast');
+            toast.innerText = msg;
+            toast.classList.add('show');
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 2000);
+        }
+
         document.getElementById('user-input').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') sendMessage();
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                if (!isGenerating) {
+                    sendMessage();
+                }
+            }
         });
 
         function appendUserRow(text) {
@@ -787,11 +966,34 @@ How can I help you today?</div>
             row.className = 'message-row';
             row.innerHTML = `
                 <div class="avatar avatar-sarathi">रथ</div>
-                <div class="message-body">${escapeHtml(text)}</div>
+                <div class="message-content-wrapper">
+                    <div class="message-body">${escapeHtml(text)}</div>
+                </div>
             `;
             container.appendChild(row);
             scrollBottom();
             return row.querySelector('.message-body');
+        }
+
+        function attachActionButtons(wrapper) {
+            if (!wrapper || wrapper.querySelector('.response-actions')) return;
+            const actions = document.createElement('div');
+            actions.className = 'response-actions';
+            actions.innerHTML = `
+                <button class="action-icon-btn" onclick="copyRowText(this)" title="Copy response">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                </button>
+                <button class="action-icon-btn" onclick="retryLastTurn(this)" title="Retry / Regenerate response">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polyline points="23 4 23 10 17 10"></polyline>
+                        <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+                    </svg>
+                </button>
+            `;
+            wrapper.appendChild(actions);
         }
 
         function appendToolCallBadge(toolName, args) {
@@ -800,8 +1002,8 @@ How can I help you today?</div>
             row.className = 'message-row';
             row.innerHTML = `
                 <div class="avatar avatar-sarathi">रथ</div>
-                <div class="message-body">
-                    <div class="tool-badge">⚡ Tool Execution: ${escapeHtml(toolName)}</div>
+                <div class="message-content-wrapper">
+                    <div><span class="tool-badge">⚡ Tool Execution: ${escapeHtml(toolName)}</span></div>
                 </div>
             `;
             container.appendChild(row);
@@ -816,7 +1018,7 @@ How can I help you today?</div>
 
             row.innerHTML = `
                 <div class="avatar avatar-sarathi">रथ</div>
-                <div class="message-body" style="width: 100%;">
+                <div class="message-content-wrapper" style="width: 100%;">
                     <div class="hitl-card">
                         <div class="hitl-header">
                             <span>⚠️ Security Confirmation Required (HITL)</span>

@@ -93,6 +93,7 @@ class SarathiEngine:
         
         self.session_approved_tools = set()
         self.session_approved_commands = set()
+        self.cancellation_event = None
 
         os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
         os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
@@ -763,12 +764,21 @@ class SarathiEngine:
                     return f"API Error: {ex}"
 
                 full_response = ""
+                was_cancelled = False
                 for chunk in response_stream:
+                    if self.cancellation_event and self.cancellation_event.is_set():
+                        was_cancelled = True
+                        break
                     if chunk.choices and chunk.choices[0].delta.content:
                         token_delta = chunk.choices[0].delta.content
                         full_response += token_delta
                         if hasattr(self, "token_callback") and callable(self.token_callback):
                             self.token_callback(token_delta)
+
+                if was_cancelled:
+                    console.print("[dim yellow][Stopped] Generation interrupted by user.[/dim yellow]")
+                    self.conversation_history.append({"role": "assistant", "content": full_response + "\n[Generation stopped by user]"})
+                    return full_response + "\n[Generation stopped by user]"
 
                 tool_call = parse_deepseek_or_json_tool_call(full_response)
 
