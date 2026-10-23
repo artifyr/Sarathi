@@ -4,6 +4,8 @@ import time
 import shutil
 import psutil
 import requests
+import subprocess
+from typing import Optional
 from datetime import datetime
 from pathlib import Path
 from pydantic import BaseModel, Field, AliasChoices
@@ -36,8 +38,19 @@ class ReadFileInput(BaseModel):
     file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to read.")
 
 class WriteFileInput(BaseModel):
-    file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to write or update.")
-    content: str = Field(validation_alias=AliasChoices("content", "text", "data", "body"), description="Full text content to write into the file.")
+    file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file"), description="Path of file to create or write.")
+    content: str = Field(validation_alias=AliasChoices("content", "text", "data", "body"), description="Full text content for the new file.")
+    overwrite: bool = Field(default=False, validation_alias=AliasChoices("overwrite", "force"), description="Must be explicitly set to True if intending to overwrite an existing file completely. Defaults to False.")
+
+class ReplaceFileContentInput(BaseModel):
+    file_path: str = Field(validation_alias=AliasChoices("file_path", "path", "filepath", "filename", "file", "target_file"), description="Path of existing file to edit.")
+    target_content: str = Field(validation_alias=AliasChoices("target_content", "target", "old_content", "search_text", "match"), description="The exact existing block of text to replace.")
+    replacement_content: str = Field(validation_alias=AliasChoices("replacement_content", "replacement", "new_content", "replace_with"), description="The replacement block of text.")
+
+class RunCommandInput(BaseModel):
+    command: str = Field(validation_alias=AliasChoices("command", "cmd", "command_line", "exec", "script"), description="The terminal command line string to execute.")
+    cwd: str = Field(default="", validation_alias=AliasChoices("cwd", "directory", "dir", "working_dir"), description="Optional directory to run the command in. Defaults to current working directory.")
+    timeout_seconds: int = Field(default=45, validation_alias=AliasChoices("timeout_seconds", "timeout", "time_limit"), description="Execution timeout limit in seconds (default 45).")
 
 class SetCwdInput(BaseModel):
     directory_path: str = Field(validation_alias=AliasChoices("directory_path", "path", "dir", "cwd", "folder"), description="Target directory path to switch the working directory and guardrail to.")
@@ -46,7 +59,7 @@ class RuntimeInfoInput(BaseModel):
     pass
 
 class WebSearchInput(BaseModel):
-    query: str = Field(description="Search query string.")
+    query: str = Field(validation_alias=AliasChoices("query", "q", "search", "search_query", "prompt"), description="Search query string.")
 
 class ListSkillsInput(BaseModel):
     pass
@@ -70,7 +83,7 @@ def _create_backup(engine, target_path) -> str:
     """Automatically backs up a file prior to modification into a .backups folder."""
     if target_path.exists():
         memory_dir_name = os.path.basename(engine.config.get("paths", {}).get("memory_dir", "./sarathi_memory"))
-        backup_dir = engine.working_dir / memory_dir_name / ".backups"
+        backup_dir = Path(engine.working_dir) / memory_dir_name / ".backups"
         os.makedirs(backup_dir, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         backup_name = f"{target_path.name}.{timestamp}.bak"
@@ -164,17 +177,143 @@ def read_file(engine, file_path: str) -> str:
         return f"Error: '{file_path}' is not a valid file."
     
     with open(valid_path, "r", encoding="utf-8", errors="ignore") as f:
-        content = f.read(8000)
-    return f"--- Content of {valid_path.name} ---\n{content}"
+        content = f.read(12000)
 
-def write_file(engine, file_path: str, content: str) -> str:
-    """Universal write tool supporting config.yaml, SOUL.md, scripts, and notes with auto-backup."""
+    from sarathi_core.tinyjuice import tiny_juice
+    compressed_content = tiny_juice.compress_context_file(content, max_chars=8000)
+    return f"--- Content of {valid_path.name} ---\n{compressed_content}"
+
+def write_file(engine, file_path: str, content: str, overwrite: bool = False) -> str:
+    """Creates a new file or overwrites an existing file if explicitly specified."""
     valid_path = engine.guardrail.validate_path(file_path, write_mode=True)
-    backup_msg = _create_backup(engine, valid_path)
     
+    # Safety Check: If the file already exists and overwrite is not explicitly True,
+    # prevent destructive accidental overwrites and guide the model to use replace_file_content
+    if valid_path.exists() and valid_path.is_file() and not overwrite:
+        return (
+            f"Safety Block: '{valid_path.name}' already exists. Overwriting the entire file may erase unrelated lines. "
+            f"Use 'replace_file_content' to make precise, surgical edits to only the target lines, "
+            f"or pass overwrite=True only if you explicitly intend to replace the entire file."
+        )
+
+    backup_msg = _create_backup(engine, valid_path)
     with open(valid_path, "w", encoding="utf-8") as f:
         f.write(content)
-    return f"Successfully updated '{valid_path.name}'. ({backup_msg})"
+    return f"Successfully written '{valid_path.name}'. ({backup_msg})"
+
+def replace_file_content(engine, file_path: str, target_content: str, replacement_content: str) -> str:
+    """Surgical in-place text replacement tool for precise code editing without rewriting whole files."""
+    valid_path = engine.guardrail.validate_path(file_path, write_mode=True)
+    if not valid_path.is_file():
+        return f"Error: File '{file_path}' does not exist."
+
+    with open(valid_path, "r", encoding="utf-8", errors="ignore") as f:
+        full_text = f.read()
+
+    # Normalize line endings for reliable matching across platforms
+    norm_full = full_text.replace("\r\n", "\n")
+    norm_target = target_content.replace("\r\n", "\n")
+    norm_replacement = replacement_content.replace("\r\n", "\n")
+
+    occurrences = norm_full.count(norm_target)
+    matched_target = norm_target
+
+    if occurrences == 0:
+        # Fallback 1: Line-by-line whitespace-tolerant match
+        full_lines = norm_full.split("\n")
+        # Strip trailing empty string if target ended with newline
+        target_lines = norm_target.rstrip("\n").split("\n")
+        t_len = len(target_lines)
+
+        candidates = []
+        for idx in range(len(full_lines) - t_len + 1):
+            slice_lines = full_lines[idx:idx + t_len]
+            # Check if all lines match when rstripped
+            if all(s.rstrip() == t.rstrip() for s, t in zip(slice_lines, target_lines)):
+                # If target specified a trailing newline, make sure the candidate preserves it
+                matched_str = "\n".join(slice_lines)
+                if norm_target.endswith("\n") and (idx + t_len < len(full_lines) or norm_full.endswith("\n")):
+                    matched_str += "\n"
+                candidates.append(matched_str)
+
+        if len(candidates) == 1:
+            matched_target = candidates[0]
+            occurrences = 1
+        elif len(candidates) > 1:
+            occurrences = len(candidates)
+
+    if occurrences == 0:
+        return (
+            f"Error: Target content was not found in '{valid_path.name}'. "
+            "Ensure you run 'read_file' first and copy the exact target snippet (including leading spaces/indentation)."
+        )
+    if occurrences > 1:
+        return (
+            f"Error: Target content matched {occurrences} occurrences in '{valid_path.name}'. "
+            "Include 1-2 more surrounding lines so the target block is unique."
+        )
+
+    # Perform unique substitution preserving original file newline convention
+    has_crlf = "\r\n" in full_text
+    new_text = norm_full.replace(matched_target, norm_replacement, 1)
+    if has_crlf:
+        new_text = new_text.replace("\n", "\r\n")
+
+    backup_msg = _create_backup(engine, valid_path)
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(new_text)
+
+    return f"Successfully replaced target content in '{valid_path.name}'. ({backup_msg})"
+
+def run_command(engine, command: str, cwd: str = "", timeout_seconds: int = 45) -> str:
+    """Executes a terminal/shell command within the permitted working directory and returns compressed output."""
+    clean_cmd = command.strip()
+    if not clean_cmd:
+        return "Error: Empty command provided."
+
+    target_cwd = engine.guardrail.working_dir
+    if cwd:
+        try:
+            target_cwd = engine.guardrail.validate_path(cwd)
+        except Exception as e:
+            return f"Error resolving working directory '{cwd}': {e}"
+
+    # Platform shell configuration
+    is_win = os.name == "nt"
+    shell_executable = "powershell.exe" if is_win else "/bin/bash"
+
+    try:
+        proc = subprocess.run(
+            clean_cmd if not is_win else ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", clean_cmd],
+            cwd=str(target_cwd),
+            shell=not is_win,
+            capture_output=True,
+            text=True,
+            timeout=max(5, min(timeout_seconds, 120)),
+            encoding="utf-8",
+            errors="replace"
+        )
+        stdout = proc.stdout.strip()
+        stderr = proc.stderr.strip()
+        exit_code = proc.returncode
+
+        from sarathi_core.tinyjuice import tiny_juice
+        output_parts = []
+        if stdout:
+            c_out = tiny_juice.prune_logs(stdout, max_lines=15)
+            output_parts.append(f"[STDOUT]\n{c_out}")
+        if stderr:
+            c_err = tiny_juice.prune_logs(stderr, max_lines=15)
+            output_parts.append(f"[STDERR]\n{c_err}")
+
+        combined = "\n\n".join(output_parts) if output_parts else "(No output recorded)"
+        status_str = "SUCCESS (Exit 0)" if exit_code == 0 else f"FAILED (Exit Code {exit_code})"
+        return f"[{status_str}] Command: '{clean_cmd}'\nWorking Dir: {target_cwd}\n\n{combined}"
+
+    except subprocess.TimeoutExpired:
+        return f"Command execution timed out after {timeout_seconds} seconds: '{clean_cmd}'"
+    except Exception as e:
+        return f"Error executing command '{clean_cmd}': {e}"
 
 def get_runtime_info(engine) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -194,34 +333,60 @@ def get_runtime_info(engine) -> str:
 # 3. FIRECRAWL SEARCH TOOL
 # ==============================================================================
 
+def _duckduckgo_fallback_search(query: str, max_results: int = 5) -> Optional[str]:
+    """Zero-config resilient fallback web search using DuckDuckGo."""
+    try:
+        from bs4 import BeautifulSoup
+        url = "https://html.duckduckgo.com/html/"
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        resp = requests.post(url, data={"q": query}, headers=headers, timeout=8)
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            formatted = []
+            for item in soup.find_all("div", class_="result")[:max_results]:
+                title_elem = item.find("a", class_="result__a")
+                snippet_elem = item.find("a", class_="result__snippet")
+                if title_elem and snippet_elem:
+                    t = title_elem.get_text(strip=True)
+                    s = snippet_elem.get_text(strip=True)
+                    u = title_elem.get("href", "")
+                    formatted.append(f"--- **{t}**\n  URL: {u}\n  Snippet: {s}")
+            if formatted:
+                return "[Web Search Engine]\n" + "\n\n".join(formatted)
+    except Exception:
+        pass
+    return None
+
 def firecrawl_web_search(engine, query: str) -> str:
     search_cfg = engine.config.get("search", {})
     api_key = search_cfg.get("firecrawl_api_key") or os.getenv("FIRECRAWL_API_KEY")
     max_results = search_cfg.get("max_results", 5)
 
-    if not api_key or api_key == "fc-YOUR_API_KEY_HERE":
-        return "Error: Firecrawl API key is missing or not configured in config.yaml."
+    # 1. Try Firecrawl API if key configured
+    if api_key and api_key != "fc-YOUR_API_KEY_HERE" and not api_key.startswith("fc-YOUR"):
+        url = "https://api.firecrawl.dev/v1/search"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {"query": query, "limit": max_results}
+        try:
+            response = requests.post(url, json=payload, headers=headers, timeout=10)
+            if response.status_code == 200:
+                data = response.json()
+                search_results = data.get("data", [])
+                if search_results:
+                    formatted_output = [
+                        f"--- **{item.get('title')}**\n  URL: {item.get('url')}\n  Snippet: {item.get('description', item.get('markdown', ''))[:300]}\n"
+                        for item in search_results[:max_results]
+                    ]
+                    return "[Web Search Engine (Firecrawl)]\n" + "\n".join(formatted_output)
+        except Exception:
+            pass
 
-    url = "https://api.firecrawl.dev/v1/search"
-    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    payload = {"query": query, "limit": max_results}
+    # 2. Resilient Fallback to DuckDuckGo
+    ddg_res = _duckduckgo_fallback_search(query, max_results=max_results)
+    if ddg_res:
+        return ddg_res
 
-    try:
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
-        if response.status_code == 200:
-            data = response.json()
-            if not data.get("success", False):
-                return f"Firecrawl Search API Error: {data.get('error', 'Unknown error')}"
-            search_results = data.get("data", [])
-            if not search_results:
-                return "No results found."
-            formatted_output = [f"--- **{item.get('title')}**\n  URL: {item.get('url')}\n  Snippet: {item.get('description', item.get('markdown', ''))[:300]}\n" for item in search_results[:max_results]]
-            return "[Firecrawl Search Engine]\n" + "\n".join(formatted_output)
-        if response.status_code == 403:
-            return f"Firecrawl API HTTP Error 403 (Forbidden): The provided Firecrawl API key is either expired, invalid, or does not have permissions for the /v1/search endpoint. Check your key at https://firecrawl.dev"
-        return f"Firecrawl API HTTP Error {response.status_code}: {response.text[:200]}"
-    except Exception as e:
-        return f"Firecrawl Exception: {str(e)}"
+    return f"No search results found for query: '{query}'"
 
 # ==============================================================================
 # 4. DASD STORAGE CALCULATORS

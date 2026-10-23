@@ -84,6 +84,33 @@ class TinyJuiceCompressor:
 
         return processed
 
+    def redact_secrets(self, text: str) -> str:
+        """
+        Redacts sensitive tokens, API keys, private keys, and authorization headers
+        before text enters conversation history or model context payloads.
+        """
+        if not text:
+            return text
+
+        patterns = [
+            # NVIDIA / OpenRouter / OpenAI / Firecrawl keys
+            (r'nvapi-[A-Za-z0-9\-_]{20,}', '***REDACTED_NVIDIA_API_KEY***'),
+            (r'sk-or-v1-[a-f0-9]{32,}', '***REDACTED_OPENROUTER_KEY***'),
+            (r'sk-[A-Za-z0-9]{20,}', '***REDACTED_API_KEY***'),
+            (r'fc-[a-f0-9]{20,}', '***REDACTED_FIRECRAWL_KEY***'),
+            # GitHub Tokens
+            (r'gh[pousr]-[A-Za-z0-9_]{30,}', '***REDACTED_GITHUB_TOKEN***'),
+            # Generic Bearer tokens
+            (r'(Bearer\s+)[A-Za-z0-9\-_\.]{20,}', r'\1***REDACTED_BEARER_TOKEN***'),
+            # Private keys
+            (r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', '***REDACTED_PRIVATE_KEY***'),
+        ]
+
+        sanitized = text
+        for pat, replacement in patterns:
+            sanitized = re.sub(pat, replacement, sanitized)
+        return sanitized
+
     def collapse_whitespace(self, text: str) -> str:
         """Removes trailing whitespace per line and caps consecutive blank lines to at most 1."""
         # Strip trailing whitespace on each line
@@ -127,6 +154,9 @@ class TinyJuiceCompressor:
         if collapse_whitespace:
             processed = self.collapse_whitespace(processed)
 
+        # 4. Redact credentials and sensitive tokens
+        processed = self.redact_secrets(processed)
+
         compressed_tokens = self.estimate_tokens(processed)
         saved = max(0, orig_tokens - compressed_tokens)
         ratio_val = ((orig_tokens - compressed_tokens) / orig_tokens * 100) if orig_tokens > 0 else 0.0
@@ -138,6 +168,50 @@ class TinyJuiceCompressor:
             "saved_tokens": saved,
             "reduction_ratio": f"{ratio_val:.1f}%"
         }
+
+    def compress_messages(self, messages: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        """
+        Compresses an entire message history list safely before dispatching to the LLM.
+        Preserves semantic accuracy, role structure, and code directives while stripping
+        excess whitespaces, redundant blank lines, sensitive secrets, and middle logs.
+        """
+        compressed_msgs = []
+        for msg in messages:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if not content:
+                compressed_msgs.append(msg)
+                continue
+
+            # System prompt: collapse excess whitespace, redact exposed secrets
+            if role == "system":
+                clean_content = self.collapse_whitespace(content)
+            # Tool results in user turns: compress with log pruning and secret redaction
+            elif "TOOL RESULT (" in content:
+                comp = self.compress(content, collapse_whitespace=True, max_tool_lines=25)
+                clean_content = comp["compressed_text"]
+            # Normal user or assistant messages
+            else:
+                clean_content = self.collapse_whitespace(content)
+
+            # Redact any exposed credentials from all messages entering LLM
+            clean_content = self.redact_secrets(clean_content)
+            compressed_msgs.append({"role": role, "content": clean_content})
+
+        return compressed_msgs
+
+    def compress_context_file(self, text: str, max_chars: int = 12000) -> str:
+        """
+        Compresses attached or loaded files (code, markdown, notes) preserving code structure.
+        """
+        if not text:
+            return ""
+        # Strip comments safely and collapse whitespace
+        comp = self.compress(text, strip_comments=False, collapse_whitespace=True, max_tool_lines=40)
+        out = comp["compressed_text"]
+        if len(out) > max_chars:
+            out = out[:max_chars] + f"\n...[TinyJuice: Truncated remainder ({len(text) - max_chars} characters) to conserve context]..."
+        return out
 
 
 class FastPathRouter:

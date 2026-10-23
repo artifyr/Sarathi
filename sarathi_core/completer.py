@@ -37,6 +37,11 @@ class SarathiCommandCompleter(Completer):
             },
             "/memory": {
                 "search": "Run FTS5 full-text query (e.g. /memory <query>)"
+            },
+            "/security": {
+                "strict": "Always prompt for approval on shell commands and file changes",
+                "moderate": "Prompt for dangerous/destructive commands and deletions (default)",
+                "yolo": "Unrestricted auto-execution (except blacklisted commands)"
             }
         }
 

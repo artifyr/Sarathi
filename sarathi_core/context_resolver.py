@@ -6,7 +6,8 @@ from typing import Tuple, List, Dict
 CONTEXT_FILES = [".sarathi.md", "AGENTS.md", "CLAUDE.md", "SOUL.md"]
 
 def load_project_context(working_dir: Path, memory_dir: Path) -> str:
-    """Discovers and auto-loads context files (.sarathi.md, AGENTS.md, CLAUDE.md, SOUL.md, MEMORY.md, USER.md)."""
+    """Discovers and auto-loads context files (.sarathi.md, AGENTS.md, CLAUDE.md, SOUL.md, MEMORY.md, USER.md) using TinyJuice compression."""
+    from sarathi_core.tinyjuice import tiny_juice
     collected = []
     
     # Check working directory for context files
@@ -16,7 +17,8 @@ def load_project_context(working_dir: Path, memory_dir: Path) -> str:
             try:
                 content = target.read_text(encoding="utf-8", errors="ignore").strip()
                 if content:
-                    collected.append(f"### [PROJECT CONTEXT: {fname}]\n{content}")
+                    comp = tiny_juice.compress_context_file(content, max_chars=4000)
+                    collected.append(f"### [PROJECT CONTEXT: {fname}]\n{comp}")
             except Exception:
                 pass
 
@@ -28,7 +30,8 @@ def load_project_context(working_dir: Path, memory_dir: Path) -> str:
             try:
                 mcontent = mtarget.read_text(encoding="utf-8", errors="ignore").strip()
                 if mcontent:
-                    collected.append(f"### [CURATED MEMORY: {mname}]\n{mcontent}")
+                    comp = tiny_juice.compress_context_file(mcontent, max_chars=4000)
+                    collected.append(f"### [CURATED MEMORY: {mname}]\n{comp}")
             except Exception:
                 pass
 

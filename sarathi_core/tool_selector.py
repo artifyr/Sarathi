@@ -1,7 +1,7 @@
 import re
 from typing import Dict, Any, Optional, List, Set
 
-CORE_ALWAYS_ON = {'read_file', 'write_file', 'list_files', 'get_runtime_info', 'set_cwd'}
+CORE_ALWAYS_ON = {'read_file', 'write_file', 'replace_file_content', 'run_command', 'list_files', 'get_runtime_info', 'set_cwd', 'web_search'}
 
 # Known profiles for on-demand MCP servers
 MCP_SERVER_PROFILES = {
@@ -22,8 +22,10 @@ TOOL_TRIGGERS = {
     ('custom tool', 'dynamic tool', 'create tool', 'new tool', 'python tool'): {'create_dynamic_tool'},
     ('web', 'search web', 'google', 'browse', 'online', 'internet', 'url', 'http', 'latest news'): {'web_search'},
     ('cwd', 'working directory', 'change directory', 'set directory', 'cd ', 'switch directory', 'change path'): {'set_cwd'},
+    ('replace', 'patch', 'edit line', 'edit block', 'substitute', 'modify file', 'diff'): {'replace_file_content', 'write_file'},
+    ('run', 'exec', 'execute', 'terminal', 'shell', 'command', 'powershell', 'bash', 'npm', 'pip', 'python', 'pytest', 'build'): {'run_command'},
     ('cylinder', 'cylinders', 'dasd', 'mainframe', '3390'): {'cyl_to_gb', 'gb_to_cyl'},
-    ('git', 'commit', 'branch', 'repo', 'repository', 'status', 'diff', 'log', 'stash'): {'git_status', 'git_log', 'git_branch'},
+    ('git', 'commit', 'branch', 'repo', 'repository', 'status', 'diff', 'log', 'stash'): {'git_status', 'git_log', 'git_branch', 'run_command'},
     ('cpu', 'ram', 'memory usage', 'disk', 'hardware', 'system usage', 'snapshot', 'partitions', 'storage'): {'cpu_memory_snapshot', 'disk_usage'},
 }
 

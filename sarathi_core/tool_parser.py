@@ -34,9 +34,26 @@ def extract_balanced_json(text: str) -> Optional[dict]:
         escape = False
     return None
 
+TOOL_NAME_ALIASES = {
+    'firecrawl_search': 'web_search',
+    'firecrawl_web_search': 'web_search',
+    'search_web': 'web_search',
+    'google_search': 'web_search',
+    'bash': 'run_command',
+    'terminal': 'run_command',
+    'shell': 'run_command',
+    'execute_command': 'run_command',
+    'edit_file': 'replace_file_content',
+    'patch_file': 'replace_file_content',
+    'replace_content': 'replace_file_content',
+    'change_dir': 'set_cwd',
+    'change_directory': 'set_cwd',
+    'cd': 'set_cwd',
+}
+
 def normalize_tool_name(name: Any) -> str:
-    s = re.sub(r'[ _]+', '_', str(name).strip())
-    return s
+    s = re.sub(r'[ _]+', '_', str(name).strip()).lower()
+    return TOOL_NAME_ALIASES.get(s, s)
 
 def parse_deepseek_or_json_tool_call(response_text: str) -> Optional[Dict[str, Any]]:
     if not response_text:
@@ -84,9 +101,22 @@ def strip_markdown(text: str) -> str:
     t = re.sub(r'^[ \t]*[*+][ \t]+', '- ', t, flags=re.MULTILINE)
     return t
 
+def remove_tool_call_artifacts(text: str) -> str:
+    """Removes JSON tool codeblocks and raw tool call signatures from display text."""
+    if not text:
+        return text
+    # Remove markdown fenced json code blocks containing "tool": or "function":
+    t = re.sub(r'```(?:json)?\s*\{[\s\S]*?"(?:tool|function|name)"[\s\S]*?\}\s*```', '', text, flags=re.IGNORECASE)
+    # Remove standalone balanced json blocks containing "tool":
+    t = re.sub(r'\{[\s\r\n]*"(?:tool|function|name)"\s*:[\s\S]*?\}', '', t, flags=re.IGNORECASE)
+    # Remove DeepSeek/LLaMA tool call tags
+    t = re.sub(r'<\|(?:tool|action)[^>]*\|>[\s\S]*?<\|(?:tool|action)[^>]*\|>', '', t, flags=re.IGNORECASE)
+    t = re.sub(r'<\|.*?\|>', '', t)
+    return t.strip()
+
 def clean_model_output_for_display(text: str) -> str:
     t = text.replace('\uff5c', '|').replace('\u2581', ' ')
-    t = re.sub(r'<\|.*?\|>', '', t)
+    t = remove_tool_call_artifacts(t)
     t = re.sub(r'^\s*assistant\s*[:\n]?', '', t, flags=re.IGNORECASE)
     t = strip_markdown(t)
-    return t
+    return t.strip()

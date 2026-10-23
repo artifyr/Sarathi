@@ -32,10 +32,10 @@ from sarathi_core.tool_parser import (
 )
 from sarathi_core.tools import (
     update_memory, search_memory, create_skill, create_dynamic_tool,
-    list_files, read_file, write_file, set_cwd, get_runtime_info, firecrawl_web_search,
+    list_files, read_file, write_file, replace_file_content, run_command, set_cwd, get_runtime_info, firecrawl_web_search,
     list_skills, read_skill, cyl_to_gb, gb_to_cyl,
     SaveMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
-    ListFilesInput, ReadFileInput, WriteFileInput, SetCwdInput, RuntimeInfoInput, WebSearchInput,
+    ListFilesInput, ReadFileInput, WriteFileInput, ReplaceFileContentInput, RunCommandInput, SetCwdInput, RuntimeInfoInput, WebSearchInput,
     ListSkillsInput, ReadSkillInput, CylToGbInput, GbToCylInput
 )
 
@@ -63,7 +63,19 @@ class SarathiEngine:
         working_dir = self.config["paths"]["working_dir"]
         self.working_dir = working_dir
         memory_dir = self.config["paths"]["memory_dir"]
-        self.guardrail = SarathiGuardrail(working_dir=working_dir, allowed_extra_dirs=[memory_dir])
+        
+        # Dynamically include configured MCP server paths in guardrail allowed dirs
+        allowed_dirs = [memory_dir]
+        mcp_cfg = self.config.get("mcp_servers", {})
+        for srv in mcp_cfg.values():
+            for arg in srv.get("args", []):
+                p = Path(arg)
+                if p.is_absolute() and p.parent.exists():
+                    allowed_dirs.append(str(p.parent))
+                elif (Path(working_dir) / p).parent.exists():
+                    allowed_dirs.append(str((Path(working_dir) / p).parent.resolve()))
+
+        self.guardrail = SarathiGuardrail(working_dir=working_dir, allowed_extra_dirs=allowed_dirs)
         self.ingestion_engine = UniversalIngestionEngine()
 
         # FTS5 Memory Search Manager
@@ -79,6 +91,9 @@ class SarathiEngine:
         self.conversation_history: List[Dict[str, str]] = []
         self.system_memory: Dict[str, str] = {}
         
+        self.session_approved_tools = set()
+        self.session_approved_commands = set()
+
         os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
         os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
         
@@ -104,10 +119,51 @@ class SarathiEngine:
                 base = base[:-len(ext)]
         return base
 
+    def refresh_dynamic_context_size(self):
+        """Dynamically detects active context size (n_ctx) from running server."""
+        if "127.0.0.1" in self.base_url or "localhost" in self.base_url:
+            import urllib.request
+            # 1. Try llama-server /props endpoint
+            try:
+                base = self.base_url.rstrip('/')
+                if base.endswith('/v1'):
+                    base = base[:-3]
+                req = urllib.request.Request(f"{base}/props", headers={'User-Agent': 'Sarathi'})
+                with urllib.request.urlopen(req, timeout=0.8) as resp:
+                    props = json.loads(resp.read().decode())
+                    n_ctx = props.get("default_generation_settings", {}).get("n_ctx")
+                    if n_ctx and isinstance(n_ctx, int) and n_ctx > 0:
+                        self.ctx_size = n_ctx
+                        if "server" in self.config:
+                            self.config["server"]["ctx_size"] = n_ctx
+                        return n_ctx
+            except Exception:
+                pass
+
+            # 2. Try llama-server /slots endpoint
+            try:
+                base = self.base_url.rstrip('/')
+                if base.endswith('/v1'):
+                    base = base[:-3]
+                req = urllib.request.Request(f"{base}/slots", headers={'User-Agent': 'Sarathi'})
+                with urllib.request.urlopen(req, timeout=0.8) as resp:
+                    slots = json.loads(resp.read().decode())
+                    if isinstance(slots, list) and len(slots) > 0:
+                        slot_ctx = slots[0].get("n_ctx")
+                        if slot_ctx and isinstance(slot_ctx, int) and slot_ctx > 0:
+                            self.ctx_size = slot_ctx
+                            if "server" in self.config:
+                                self.config["server"]["ctx_size"] = slot_ctx
+                            return slot_ctx
+            except Exception:
+                pass
+
+        return self.ctx_size
+
     def get_active_model_display(self) -> str:
-        """Dynamically checks if model endpoint is alive and returns model name or 'no model found'."""
+        """Dynamically checks if model endpoint is alive, updates context size, and returns model name."""
         try:
-            if self.active_provider == "local" and "127.0.0.1" in self.base_url:
+            if ("127.0.0.1" in self.base_url or "localhost" in self.base_url):
                 import urllib.request
                 endpoint = self.base_url.rstrip('/') + '/models'
                 req = urllib.request.Request(endpoint, headers={'User-Agent': 'Sarathi'})
@@ -117,11 +173,13 @@ class SarathiEngine:
                         m_id = data['data'][0]['id']
                         clean_name = self._format_model_name(m_id)
                         self.model_name = clean_name
+                        self.refresh_dynamic_context_size()
                         return clean_name
                     elif data and 'models' in data and len(data['models']) > 0:
                         m_id = data['models'][0]['name']
                         clean_name = self._format_model_name(m_id)
                         self.model_name = clean_name
+                        self.refresh_dynamic_context_size()
                         return clean_name
                 return "no model found"
             else:
@@ -133,14 +191,16 @@ class SarathiEngine:
         except Exception:
             return "no model found"
         return "no model found"
+
     def auto_detect_active_model(self) -> Optional[str]:
-        """Queries the server's /v1/models endpoint to dynamically determine the currently loaded model."""
+        """Queries the server's /v1/models and /props endpoints to dynamically determine the currently loaded model and context."""
         try:
             model_list = self.client.models.list()
             if model_list and model_list.data:
                 first_model = model_list.data[0].id
                 clean_name = self._format_model_name(first_model)
                 self.model_name = clean_name
+                self.refresh_dynamic_context_size()
                 if "server" not in self.config:
                     self.config["server"] = {}
                 self.config["server"]["model_name"] = self.model_name
@@ -228,6 +288,8 @@ class SarathiEngine:
         self.register_tool("list_files", "Lists directory files safely inside CWD.", ListFilesInput, lambda **kw: list_files(self, **kw))
         self.register_tool("read_file", "Reads file content safely (e.g., config.yaml, SOUL.md, MEMORY.md, USER.md).", ReadFileInput, lambda **kw: read_file(self, **kw))
         self.register_tool("write_file", "Writes or updates any editable file with automatic backup.", WriteFileInput, lambda **kw: write_file(self, **kw))
+        self.register_tool("replace_file_content", "Surgically replaces an exact block of existing text inside a file with new content.", ReplaceFileContentInput, lambda **kw: replace_file_content(self, **kw))
+        self.register_tool("run_command", "Executes shell and terminal commands safely within the permitted working directory.", RunCommandInput, lambda **kw: run_command(self, **kw))
         self.register_tool("set_cwd", "Switches the active working directory and updates the security guardrail boundary to target folder.", SetCwdInput, lambda **kw: set_cwd(self, **kw))
         self.register_tool("get_runtime_info", "Reads system date, time, and telemetry.", RuntimeInfoInput, lambda **kw: get_runtime_info(self, **kw))
         self.register_tool("web_search", "Executes web search via Firecrawl API.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
@@ -493,6 +555,10 @@ class SarathiEngine:
             "- To change the active working directory or guardrail boundary at runtime upon user request, call the `set_cwd` tool with `{\"directory_path\": \"<target_path>\"}`.\n"
             "- If asked about your configuration or behavior, use `read_file` to inspect relevant configuration or memory files.\n"
             "- Use `search_memory` for fast full-text search across past sessions and stored preferences.\n\n"
+            "STRICT FILE MODIFICATION DIRECTIVE (NON-NEGOTIABLE):\n"
+            "- CRITICAL: When updating, configuring, or fixing existing files (such as `config.yaml`, code files, or documents), NEVER overwrite the entire file with `write_file`.\n"
+            "- ALWAYS use `replace_file_content` to make surgical, in-place changes to only the lines being modified. First use `read_file` to inspect the exact lines and indentation, then invoke `replace_file_content` with the exact `target_content` and `replacement_content`.\n"
+            "- `write_file` is strictly reserved for creating entirely NEW files that do not exist yet.\n\n"
             f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n\n"
             "TOOL CALLING PROTOCOL:\n"
             "To invoke a tool, output a clean JSON codeblock or tool call with this schema:\n"
@@ -503,6 +569,108 @@ class SarathiEngine:
             "Deliver your final answers strictly in clean plain text. Do NOT use Markdown formatting (no # headings, no **bold**, no *italics*, no inline `backticks`, and no markdown bullet symbols).\n"
         )
         return system_prompt
+
+    def check_tool_security_and_hitl(self, tool_name: str, tool_args: Dict[str, Any]) -> Tuple[bool, str]:
+        """
+        Evaluates security guardrail classification and Human-in-the-Loop (HITL) confirmation.
+        Returns: (approved: bool, message: str)
+        """
+        sec_cfg = self.config.get("security", {})
+        sec_mode = sec_cfg.get("mode", "moderate").lower()
+
+        # YOLO mode auto-approves all non-blacklisted commands
+        # 1. Shell commands check
+        if tool_name == "run_command":
+            cmd_str = tool_args.get("command", "")
+            cat, reason = self.guardrail.classify_command(cmd_str)
+
+            # Permanent blacklist cannot be executed in any mode
+            if cat == "BLOCKED":
+                self.guardrail.log_audit_event(
+                    tool_name=tool_name,
+                    tool_args=tool_args,
+                    decision="BLOCKED_BLACKLIST",
+                    reason=reason
+                )
+                return False, f"SECURITY GUARDRAIL BLOCK: Command is permanently prohibited by blacklist policy. ({reason})"
+
+            # If already approved for this session
+            if "run_command" in self.session_approved_tools or cmd_str in self.session_approved_commands:
+                self.guardrail.log_audit_event(
+                    tool_name=tool_name,
+                    tool_args=tool_args,
+                    decision="SESSION_ALLOWED",
+                    reason="Session approval active"
+                )
+                return True, "Approved via session whitelist."
+
+            # Evaluate against security mode
+            needs_confirmation = False
+            if sec_mode == "strict":
+                needs_confirmation = True
+            elif sec_mode == "moderate":
+                # In moderate mode, prompt on shell commands & dangerous actions
+                needs_confirmation = True
+            elif sec_mode == "yolo":
+                needs_confirmation = False
+
+            if needs_confirmation:
+                cat_display = f"[bold red]{cat} ({reason})[/bold red]" if cat == "DANGEROUS" else f"[dim yellow]{cat} ({reason})[/dim yellow]"
+                console.print(Panel(
+                    f"[bold yellow]Tool:[/bold yellow] [cyan]run_command[/cyan]\n"
+                    f"[bold yellow]Command:[/bold yellow] [bold white]{cmd_str}[/bold white]\n"
+                    f"[bold yellow]Working Directory:[/bold yellow] [dim]{tool_args.get('cwd') or self.guardrail.working_dir}[/dim]\n"
+                    f"[bold yellow]Category:[/bold yellow] {cat_display}\n\n"
+                    f"[bold cyan][Y] Approve once   [A] Always allow in session   [N] Deny (Default)[/bold cyan]",
+                    title="[bold yellow][!] Security Confirmation Required (HITL)[/bold yellow]",
+                    border_style="yellow",
+                    expand=False
+                ))
+
+                try:
+                    resp = input("Select option [y/a/N]: ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    resp = "n"
+
+                if resp in ["y", "yes"]:
+                    self.guardrail.log_audit_event(
+                        tool_name=tool_name,
+                        tool_args=tool_args,
+                        decision="APPROVED_ONCE",
+                        reason=reason,
+                        user_response=resp
+                    )
+                    return True, "User approved command execution for this step."
+                elif resp in ["a", "always"]:
+                    self.session_approved_commands.add(cmd_str)
+                    self.guardrail.log_audit_event(
+                        tool_name=tool_name,
+                        tool_args=tool_args,
+                        decision="SESSION_ALLOWED",
+                        reason="User granted session-wide approval",
+                        user_response=resp
+                    )
+                    console.print("[dim green][Security] Command added to session approval list.[/dim green]")
+                    return True, "User granted session-wide approval."
+                else:
+                    self.guardrail.log_audit_event(
+                        tool_name=tool_name,
+                        tool_args=tool_args,
+                        decision="DENIED",
+                        reason="User denied execution in confirmation prompt",
+                        user_response=resp
+                    )
+                    console.print("[dim red][Security] Execution denied by user.[/dim red]")
+                    return False, "Execution cancelled by user. Do not attempt this command again unless requested."
+
+        # Auto-permitted actions
+        self.guardrail.log_audit_event(
+            tool_name=tool_name,
+            tool_args=tool_args,
+            decision="AUTO_PERMITTED",
+            reason="Standard authorized tool invocation"
+        )
+        return True, "Auto-permitted."
 
     def run_agent_turn(self, user_query: str, max_iterations: int = 8) -> str:
         self._auto_learn_check(user_query)
@@ -547,10 +715,14 @@ class SarathiEngine:
 
         try:
             for step in range(max_iterations):
+                # Always run TinyJuice to compress context tokens and strip whitespace before dispatching to LLM
+                from sarathi_core.tinyjuice import tiny_juice
+                optimized_messages = tiny_juice.compress_messages(self.conversation_history)
+
                 try:
                     response_stream = self.client.chat.completions.create(
                         model=self.model_name,
-                        messages=self.conversation_history,
+                        messages=optimized_messages,
                         temperature=0.2,
                         max_tokens=1500,
                         stream=True
@@ -568,27 +740,9 @@ class SarathiEngine:
                     return f"API Error: {ex}"
 
                 full_response = ""
-                printed_prefix = False
-                stream_buffer = ""
-
                 for chunk in response_stream:
                     if chunk.choices and chunk.choices[0].delta.content:
-                        raw_content = chunk.choices[0].delta.content
-                        full_response += raw_content
-                        stream_buffer += raw_content
-
-                        if is_potential_tool_call(stream_buffer):
-                            continue
-
-                        clean_chunk = clean_model_output_for_display(raw_content)
-                        if clean_chunk:
-                            if not printed_prefix:
-                                console.print("\n[bold bright_blue]Sarathi[/bold bright_blue] > ", end="")
-                                printed_prefix = True
-                            print(clean_chunk, end="", flush=True)
-
-                if printed_prefix and not is_potential_tool_call(full_response):
-                    print()
+                        full_response += chunk.choices[0].delta.content
 
                 tool_call = parse_deepseek_or_json_tool_call(full_response)
 
@@ -602,8 +756,24 @@ class SarathiEngine:
                         if mcp_srv:
                             self.ensure_mcp_server_loaded(mcp_srv)
 
+                    verbose_tools = self.config.get("server", {}).get("verbose_tool_output", False)
+
                     if tool_name in self.tools:
-                        console.print(f"\n[bold cyan][Action] -> [bold yellow]{tool_name}[/bold yellow]([dim]{json.dumps(tool_args)}[/dim])[/bold cyan]")
+                        # HITL Security & Safety Guardrail Check
+                        approved, sec_msg = self.check_tool_security_and_hitl(tool_name, tool_args)
+                        if not approved:
+                            self.conversation_history.append({"role": "assistant", "content": full_response})
+                            self.conversation_history.append({
+                                "role": "user",
+                                "content": (
+                                    f"TOOL RESULT ({tool_name}):\n{sec_msg}\n\n"
+                                    "[System Directive: The tool execution was blocked or cancelled by user safety policy. Explain this outcome to the user and ask for guidance or alternative steps.]"
+                                )
+                            })
+                            continue
+
+                        if verbose_tools:
+                            console.print(f"\n[bold cyan][Action] -> [bold yellow]{tool_name}[/bold yellow]([dim]{json.dumps(tool_args)}[/dim])[/bold cyan]")
 
                         try:
                             validated_args = self.tools[tool_name]["model_class"](**tool_args)
@@ -611,11 +781,12 @@ class SarathiEngine:
                             tool_result = self.tools[tool_name]["func"](**validated_args.model_dump())
                             elapsed = time.time() - start_t
 
-                            console.print(Panel(
-                                str(tool_result), highlight=False,
-                                title=f"[bold green]Result ({elapsed:.3f}s)[/bold green]",
-                                border_style="green"
-                            ))
+                            if verbose_tools:
+                                console.print(Panel(
+                                    str(tool_result), highlight=False,
+                                    title=f"[bold green]Result ({elapsed:.3f}s)[/bold green]",
+                                    border_style="green"
+                                ))
 
                             from sarathi_core.tinyjuice import tiny_juice
                             comp_res = tiny_juice.compress(str(tool_result), collapse_whitespace=True, max_tool_lines=25)
@@ -626,7 +797,7 @@ class SarathiEngine:
                                 "role": "user",
                                 "content": (
                                     f"TOOL RESULT ({tool_name}):\n{compressed_tool_result}\n\n"
-                                    "[Instruction: Review the tool result above. If additional actions are needed to fulfill the user's prompt, invoke the next tool. Otherwise, provide a final concise confirmation in plain English.]"
+                                    "[System Directive: Use the tool result above to answer the user's initial question directly and clearly in plain text. Do NOT execute redundant tool calls if the necessary data has been retrieved or if errors occurred; explain the findings or outcome to the user.]"
                                 )
                             })
                             continue
@@ -651,10 +822,10 @@ class SarathiEngine:
                         continue
 
                 cleaned_final = clean_model_output_for_display(full_response).strip()
-                if not printed_prefix and cleaned_final:
-                    console.print(f"\n[bold bright_blue]Sarathi[/bold bright_blue] > {cleaned_final}\n")
-                elif printed_prefix:
-                    console.print()
+                if not cleaned_final:
+                    cleaned_final = full_response.strip()
+
+                console.print(f"\n[bold bright_blue]Sarathi[/bold bright_blue] > {cleaned_final}\n")
 
                 self.conversation_history.append({"role": "assistant", "content": cleaned_final})
                 if hasattr(self, "memory_search"):

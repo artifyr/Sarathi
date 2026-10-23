@@ -6,20 +6,15 @@
 server:
   active_provider: local
   base_url: http://127.0.0.1:8080/v1
-  model_name: DeepSeek-Coder-V2-Lite-Instruct
+  model_name: Qwen/Qwen2.5-Coder-7B-Instruct
   ctx_size: 16384
   compaction_threshold: 0.75
+  verbose_tool_output: false
 
 providers:
-  strata:
-    base_url: http://127.0.0.1:8080/v1
-    model_name: qwen3.8-flash-next-coder-iq1_m
-    api_key: not-needed
-    ctx_size: 65536
-
   local:
     base_url: http://127.0.0.1:8080/v1
-    model_name: DeepSeek-Coder-V2-Lite-Instruct
+    model_name: Qwen/Qwen2.5-Coder-7B-Instruct
     api_key: not-needed
     ctx_size: 16384
 
@@ -72,10 +67,6 @@ paths:
   working_dir: .
 
 mcp_servers:
-  strata_mcp:
-    command: python
-    args: ["d:\\Strata\\tools\\strata_mcp.py"]
-
   git_inspector:
     command: python
     args:
@@ -89,3 +80,6 @@ search:
   firecrawl_api_key: FIRECRAWL_API_KEY
   max_results: 5
 
+# Security Guardrail (Tirith Layer): strict | moderate | yolo
+security:
+  mode: moderate

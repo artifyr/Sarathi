@@ -332,6 +332,45 @@ def cmd_tools(engine, args: str, render_header_fn):
         console.print(f"  - [bold yellow]{t_name}[/bold yellow]: {t_info['description']}")
     console.print()
 
+@commands.register("/verbose", "Toggles full tool output panels on or off: /verbose [on|off]")
+def cmd_verbose(engine, args: str, render_header_fn):
+    arg = args.strip().lower()
+    curr = engine.config.get("server", {}).get("verbose_tool_output", False)
+    if arg in ["on", "true", "1"]:
+        new_val = True
+    elif arg in ["off", "false", "0"]:
+        new_val = False
+    else:
+        new_val = not curr
+
+    if "server" not in engine.config:
+        engine.config["server"] = {}
+    engine.config["server"]["verbose_tool_output"] = new_val
+    save_config(engine.config)
+    status_label = "[bold green]ENABLED (Showing full panels)[/bold green]" if new_val else "[bold yellow]SUPPRESSED (Showing compact badges)[/bold yellow]"
+    console.print(f"\n[cyan]Verbose Tool Output:[/] {status_label}\n")
+
+@commands.register("/security", "Configures security guardrail mode: /security [strict|moderate|yolo]")
+def cmd_security(engine, args: str, render_header_fn):
+    arg = args.strip().lower()
+    valid_modes = ["strict", "moderate", "yolo"]
+    curr_mode = engine.config.get("security", {}).get("mode", "moderate")
+
+    if not arg:
+        console.print(f"\n[bold cyan]Security Guardrail Mode:[/] [bold yellow]{curr_mode.upper()}[/bold yellow]")
+        console.print("[dim]Options: /security strict (prompt on all shell/mods), /security moderate (prompt on dangerous/delete), /security yolo (auto-approve non-blacklisted)[/dim]\n")
+        return
+
+    if arg not in valid_modes:
+        console.print(f"[bold red]Invalid security mode '{arg}'. Choose from: strict, moderate, yolo[/bold red]")
+        return
+
+    if "security" not in engine.config:
+        engine.config["security"] = {}
+    engine.config["security"]["mode"] = arg
+    save_config(engine.config)
+    console.print(f"\n[bold green]Security Guardrail mode set to '{arg.upper()}'.[/bold green]\n")
+
 @commands.register("/skills", "Lists active markdown skills.")
 def cmd_skills(engine, args: str, render_header_fn):
     from sarathi_core.tools import list_skills
