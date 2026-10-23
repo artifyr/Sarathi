@@ -312,12 +312,16 @@ def cmd_clear(engine, args: str, render_header_fn):
     render_header_fn(engine)
     console.print("\n[bold green][OK] Chat session and context window reset.[/bold green]\n")
 
-@commands.register("/memory", "Displays long-term memory contents or searches FTS5: /memory [query]")
+@commands.register("/memory", "Displays long-term memory contents, searches Hybrid RAG, or clears memory: /memory [clear|<query>]")
 def cmd_memory(engine, args: str, render_header_fn):
     query = args.strip()
-    if query:
+    if query.lower() in ["clear", "reset", "wipe"]:
+        from sarathi_core.tools import clear_memory
+        res = clear_memory(engine, target="all")
+        console.print(f"\n[bold green]{res}[/bold green]\n")
+    elif query:
         from sarathi_core.tools import search_memory
-        console.print(f"\n[bold cyan]FTS5 Search Results for '{query}':[/bold cyan]")
+        console.print(f"\n[bold cyan]Hybrid RAG (FTS5 + Vector RRF) Search Results for '{query}':[/bold cyan]")
         console.print(search_memory(engine, query))
         console.print()
     else:

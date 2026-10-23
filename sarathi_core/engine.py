@@ -31,11 +31,11 @@ from sarathi_core.tool_parser import (
     clean_model_output_for_display
 )
 from sarathi_core.tools import (
-    update_memory, search_memory, create_skill, create_dynamic_tool,
-    list_files, read_file, write_file, replace_file_content, run_command, set_cwd, get_runtime_info, firecrawl_web_search,
+    update_memory, clear_memory, search_memory, create_skill, create_dynamic_tool,
+    list_files, read_file, write_file, replace_file_content, run_command, set_cwd, get_runtime_info, firecrawl_web_search, browse_page,
     list_skills, read_skill, cyl_to_gb, gb_to_cyl,
-    SaveMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
-    ListFilesInput, ReadFileInput, WriteFileInput, ReplaceFileContentInput, RunCommandInput, SetCwdInput, RuntimeInfoInput, WebSearchInput,
+    SaveMemoryInput, ClearMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
+    ListFilesInput, ReadFileInput, WriteFileInput, ReplaceFileContentInput, RunCommandInput, SetCwdInput, RuntimeInfoInput, WebSearchInput, BrowsePageInput,
     ListSkillsInput, ReadSkillInput, CylToGbInput, GbToCylInput
 )
 
@@ -282,6 +282,7 @@ class SarathiEngine:
 
         # Register Core Universal Tools (Always available)
         self.register_tool("update_memory", "Saves key-value facts persistently.", SaveMemoryInput, lambda **kw: update_memory(self, **kw))
+        self.register_tool("clear_memory", "Clears all learned system facts or a specific memory key.", ClearMemoryInput, lambda **kw: clear_memory(self, **kw))
         self.register_tool("search_memory", "Searches past interactions and long-term memory via FTS5.", SearchMemoryInput, lambda **kw: search_memory(self, **kw))
         self.register_tool("create_skill", "Creates a reusable markdown skill workflow.", CreateSkillInput, lambda **kw: create_skill(self, **kw))
         self.register_tool("create_dynamic_tool", "Creates executable Python tool.", CreateToolInput, lambda **kw: create_dynamic_tool(self, **kw))
@@ -292,7 +293,8 @@ class SarathiEngine:
         self.register_tool("run_command", "Executes shell and terminal commands safely within the permitted working directory.", RunCommandInput, lambda **kw: run_command(self, **kw))
         self.register_tool("set_cwd", "Switches the active working directory and updates the security guardrail boundary to target folder.", SetCwdInput, lambda **kw: set_cwd(self, **kw))
         self.register_tool("get_runtime_info", "Reads system date, time, and telemetry.", RuntimeInfoInput, lambda **kw: get_runtime_info(self, **kw))
-        self.register_tool("web_search", "Executes web search via Firecrawl API.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
+        self.register_tool("web_search", "Executes web search via Firecrawl API with zero-config DuckDuckGo fallback.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
+        self.register_tool("browse_page", "Fetches an HTTP/HTTPS URL, strips noise/ads, and extracts clean markdown/text content.", BrowsePageInput, lambda **kw: browse_page(self, **kw))
         self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
         self.register_tool("read_skill", "Reads a specific markdown skill workflow on demand.", ReadSkillInput, lambda **kw: read_skill(self, **kw))
 

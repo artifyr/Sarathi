@@ -1,7 +1,7 @@
 import re
 from typing import Dict, Any, Optional, List, Set
 
-CORE_ALWAYS_ON = {'read_file', 'write_file', 'replace_file_content', 'run_command', 'list_files', 'get_runtime_info', 'set_cwd', 'web_search'}
+CORE_ALWAYS_ON = {'read_file', 'write_file', 'replace_file_content', 'run_command', 'list_files', 'get_runtime_info', 'set_cwd', 'web_search', 'browse_page'}
 
 # Known profiles for on-demand MCP servers
 MCP_SERVER_PROFILES = {
@@ -17,10 +17,11 @@ MCP_SERVER_PROFILES = {
 
 TOOL_TRIGGERS = {
     ('memory', 'remember', 'recall', 'fact', 'preference', 'note down', 'store fact', 'save fact'): {'update_memory', 'search_memory'},
-    ('search past', 'history', 'conversation', 'previous', 'recall past', 'search memory'): {'search_memory'},
+    ('clear memory', 'reset memory', 'wipe memory', 'delete fact', 'forget', 'erase memory', 'remove fact'): {'clear_memory'},
+    ('search past', 'history', 'conversation', 'previous', 'recall past', 'search memory', 'rag', 'knowledge'): {'search_memory'},
     ('skill', 'workflow', 'teach', 'procedure', 'how to'): {'create_skill', 'list_skills', 'read_skill'},
     ('custom tool', 'dynamic tool', 'create tool', 'new tool', 'python tool'): {'create_dynamic_tool'},
-    ('web', 'search web', 'google', 'browse', 'online', 'internet', 'url', 'http', 'latest news'): {'web_search'},
+    ('web', 'search web', 'google', 'browse', 'online', 'internet', 'url', 'http', 'https', 'scrape', 'fetch url', 'latest news'): {'web_search', 'browse_page'},
     ('cwd', 'working directory', 'change directory', 'set directory', 'cd ', 'switch directory', 'change path'): {'set_cwd'},
     ('replace', 'patch', 'edit line', 'edit block', 'substitute', 'modify file', 'diff'): {'replace_file_content', 'write_file'},
     ('run', 'exec', 'execute', 'terminal', 'shell', 'command', 'powershell', 'bash', 'npm', 'pip', 'python', 'pytest', 'build'): {'run_command'},

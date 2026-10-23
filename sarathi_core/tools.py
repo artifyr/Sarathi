@@ -15,12 +15,15 @@ from pydantic import BaseModel, Field, AliasChoices
 # ==============================================================================
 
 class SaveMemoryInput(BaseModel):
-    key: str = Field(description="Unique lookup key or category for the fact.")
-    value: str = Field(description="Knowledge or fact to save.")
+    key: Optional[str] = Field(default="", validation_alias=AliasChoices("key", "k", "fact_key", "name", "topic"), description="Unique lookup key or category for the fact.")
+    value: Optional[str] = Field(default="", validation_alias=AliasChoices("value", "v", "fact", "val", "text", "content"), description="Knowledge or fact to save.")
+
+class ClearMemoryInput(BaseModel):
+    target: Optional[str] = Field(default="all", validation_alias=AliasChoices("target", "key", "scope"), description="'all' to clear all learned facts, or a specific fact key to remove.")
 
 class SearchMemoryInput(BaseModel):
-    query: str = Field(default="", description="Keyword or topic query to search past conversations and memories.")
-    limit: int = Field(default=5, description="Maximum number of historical records to return.")
+    query: str = Field(default="", validation_alias=AliasChoices("query", "q", "search", "search_query", "prompt"), description="Keyword or topic query to search past conversations and memories.")
+    limit: int = Field(default=5, validation_alias=AliasChoices("limit", "n", "max_results"), description="Maximum number of historical records to return.")
 
 class CreateSkillInput(BaseModel):
     skill_name: str = Field(description="Unique alphanumeric name for the skill (e.g. 'kubernetes_triage').")
@@ -61,6 +64,10 @@ class RuntimeInfoInput(BaseModel):
 class WebSearchInput(BaseModel):
     query: str = Field(validation_alias=AliasChoices("query", "q", "search", "search_query", "prompt"), description="Search query string.")
 
+class BrowsePageInput(BaseModel):
+    url: str = Field(validation_alias=AliasChoices("url", "link", "target_url", "uri", "address"), description="HTTP or HTTPS URL to browse, extract clean text from, or scrape.")
+    max_chars: Optional[int] = Field(default=4000, validation_alias=AliasChoices("max_chars", "limit", "length"), description="Maximum characters of cleaned markdown/text content to extract.")
+
 class ListSkillsInput(BaseModel):
     pass
 
@@ -92,29 +99,63 @@ def _create_backup(engine, target_path) -> str:
         return f"Backup created at {backup_path}"
     return "No existing file to back up."
 
-def update_memory(engine, key: str, value: str) -> str:
-    engine.system_memory[key] = value
+def update_memory(engine, key: str = "", value: str = "") -> str:
+    clean_key = str(key).strip()
+    clean_val = str(value).strip()
+    if not clean_key and not clean_val:
+        return "Error: Cannot save memory without a key or value. Use 'clear_memory' to remove facts."
+    if not clean_key:
+        clean_key = f"fact_{len(engine.system_memory) + 1}"
+    engine.system_memory[clean_key] = clean_val
     engine.save_long_term_memory()
     # Also index into FTS5 memory database
     if hasattr(engine, "memory_search"):
-        engine.memory_search.index_interaction("system_memory", f"[{key}]: {value}")
-    return f"Saved to memory: {key} = '{value}'"
+        engine.memory_search.index_interaction("system_memory", f"[{clean_key}]: {clean_val}")
+    return f"Saved to memory: {clean_key} = '{clean_val}'"
+
+def clear_memory(engine, target: str = "all") -> str:
+    """Clears long-term system memory facts or a specific key."""
+    clean_target = str(target).strip().lower()
+    if clean_target in ["all", "*", "everything", ""]:
+        count = len(engine.system_memory)
+        engine.system_memory.clear()
+        engine.save_long_term_memory()
+        return f"Successfully cleared all system memory ({count} facts removed). Context reset."
+    elif target in engine.system_memory:
+        val = engine.system_memory.pop(target)
+        engine.save_long_term_memory()
+        return f"Removed fact '{target}' from memory (prior value: '{val}')."
+    else:
+        # Search for close matches
+        matches = [k for k in engine.system_memory if clean_target in k.lower()]
+        if matches:
+            for m in matches:
+                engine.system_memory.pop(m)
+            engine.save_long_term_memory()
+            return f"Removed {len(matches)} matching memory keys: {', '.join(matches)}"
+        return f"Memory key '{target}' not found in stored facts."
+
 
 def search_memory(engine, query: str, limit: int = 5) -> str:
-    """Searches past conversation logs and stored memory using SQLite FTS5 index."""
+    """Searches past conversation logs, system memory, and ingested documents using Hybrid RAG (FTS5 + Vector RRF)."""
     if not hasattr(engine, "memory_search"):
         return "Memory search index is not initialized."
     if not str(query).strip():
         active_facts = json.dumps(engine.system_memory, indent=2) if engine.system_memory else chr(78)+chr(111)+chr(110)+chr(101)
         return "Current System Memory Facts:\n" + str(active_facts)
-    results = engine.memory_search.search(query, limit=limit)
+
+    vstore = getattr(engine.ingestion_engine, "vectorstore", None) if hasattr(engine, "ingestion_engine") else None
+    results = engine.memory_search.hybrid_search(query, vectorstore=vstore, limit=limit)
     if not results:
-        return f"No historical memory records found matching query: '{query}'"
+        return f"No historical memory or knowledge records found matching query: '{query}'"
     
     formatted = []
     for r in results:
-        formatted.append(f"--- [{r['role'].upper()}] (Score: {r['score']:.2f}):\n  Snippet: {r['snippet']}")
-    return f"FTS5 Historical Memory Results for '{query}':\n" + "\n\n".join(formatted)
+        role_label = r.get("role", "memory").upper()
+        source_label = r.get("source", "fts5")
+        rrf = r.get("rrf_score", 0.0)
+        formatted.append(f"--- [{role_label}] (Source: {source_label} | RRF Score: {rrf:.4f}):\n  Snippet: {r.get('snippet', '')}")
+    return f"Hybrid RAG (FTS5 + Vector RRF) Results for '{query}':\n" + "\n\n".join(formatted)
 
 def create_skill(engine, skill_name: str, instructions_markdown: str) -> str:
     path = os.path.join(engine.config["paths"]["skills_dir"], f"{skill_name}.md")
@@ -357,6 +398,29 @@ def _duckduckgo_fallback_search(query: str, max_results: int = 5) -> Optional[st
         pass
     return None
 
+def _duckduckgo_lite_fallback_search(query: str, max_results: int = 5) -> Optional[str]:
+    """Secondary zero-config fallback using DuckDuckGo Lite endpoint."""
+    try:
+        from bs4 import BeautifulSoup
+        url = "https://lite.duckduckgo.com/lite/"
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        resp = requests.post(url, data={"q": query}, headers=headers, timeout=8)
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            formatted = []
+            results = soup.find_all("table")
+            for table in results:
+                for link in table.find_all("a", class_="result-link")[:max_results]:
+                    t = link.get_text(strip=True)
+                    u = link.get("href", "")
+                    if t and u:
+                        formatted.append(f"--- **{t}**\n  URL: {u}")
+            if formatted:
+                return "[Web Search Engine (DuckDuckGo Lite)]\n" + "\n\n".join(formatted[:max_results])
+    except Exception:
+        pass
+    return None
+
 def firecrawl_web_search(engine, query: str) -> str:
     search_cfg = engine.config.get("search", {})
     api_key = search_cfg.get("firecrawl_api_key") or os.getenv("FIRECRAWL_API_KEY")
@@ -381,12 +445,93 @@ def firecrawl_web_search(engine, query: str) -> str:
         except Exception:
             pass
 
-    # 2. Resilient Fallback to DuckDuckGo
+    # 2. Resilient Fallback 1 to DuckDuckGo HTML
     ddg_res = _duckduckgo_fallback_search(query, max_results=max_results)
     if ddg_res:
         return ddg_res
 
+    # 3. Resilient Fallback 2 to DuckDuckGo Lite
+    ddg_lite_res = _duckduckgo_lite_fallback_search(query, max_results=max_results)
+    if ddg_lite_res:
+        return ddg_lite_res
+
     return f"No search results found for query: '{query}'"
+
+def browse_page(engine, url: str, max_chars: int = 4000) -> str:
+    """
+    Fetches an HTTP/HTTPS URL, strips scripts/styles/ads, and extracts clean readable markdown text.
+    First attempts Firecrawl Scrape API (if configured), then falls back to resilient BeautifulSoup DOM extraction.
+    """
+    clean_url = url.strip()
+    if not clean_url.startswith("http://") and not clean_url.startswith("https://"):
+        clean_url = "https://" + clean_url
+
+    search_cfg = engine.config.get("search", {})
+    api_key = search_cfg.get("firecrawl_api_key") or os.getenv("FIRECRAWL_API_KEY")
+
+    # 1. Attempt Firecrawl Scrape API if valid key is available
+    if api_key and api_key != "fc-YOUR_API_KEY_HERE" and not api_key.startswith("fc-YOUR"):
+        scrape_url = "https://api.firecrawl.dev/v1/scrape"
+        headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+        payload = {"url": clean_url, "formats": ["markdown"]}
+        try:
+            resp = requests.post(scrape_url, json=payload, headers=headers, timeout=12)
+            if resp.status_code == 200:
+                data = resp.json()
+                md_content = data.get("data", {}).get("markdown", "")
+                if md_content:
+                    truncated = md_content[:max_chars]
+                    return f"[Web Browser Driver (Firecrawl)] URL: {clean_url}\n\n{truncated}"
+        except Exception:
+            pass
+
+    # 2. Resilient Fallback DOM Extraction (Requests + BeautifulSoup)
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+        }
+        resp = requests.get(clean_url, headers=headers, timeout=12, verify=True)
+        if resp.status_code != 200:
+            return f"Failed to retrieve web page '{clean_url}' (HTTP Status: {resp.status_code})."
+
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(resp.text, "html.parser")
+
+        # Decompose scripts, styles, forms, headers, footers, navigation, iframes
+        for tag in soup(["script", "style", "nav", "footer", "header", "noscript", "svg", "form", "aside", "iframe"]):
+            tag.decompose()
+
+        page_title = soup.title.string.strip() if soup.title and soup.title.string else "Web Page"
+
+        # Extract text elements with paragraph spacing
+        extracted_lines = []
+        for elem in soup.find_all(["h1", "h2", "h3", "h4", "p", "li", "pre", "code", "table"]):
+            text = elem.get_text(strip=True)
+            if text and len(text) > 2:
+                if elem.name in ["h1", "h2", "h3"]:
+                    extracted_lines.append(f"\n### {text}\n")
+                elif elem.name == "li":
+                    extracted_lines.append(f"- {text}")
+                else:
+                    extracted_lines.append(text)
+
+        full_extracted = "\n".join(extracted_lines)
+        if not full_extracted:
+            # Fallback to general get_text
+            full_extracted = " ".join(soup.get_text().split())
+
+        # Cap characters to max_chars to preserve model context
+        if len(full_extracted) > max_chars:
+            full_extracted = full_extracted[:max_chars] + f"\n\n... [Content truncated to {max_chars} characters]"
+
+        return f"[Web Browser Driver] Title: {page_title}\nURL: {clean_url}\n\n{full_extracted}"
+
+    except requests.exceptions.Timeout:
+        return f"Error: Connection to '{clean_url}' timed out after 12 seconds."
+    except Exception as e:
+        return f"Error browsing '{clean_url}': {e}"
+
 
 # ==============================================================================
 # 4. DASD STORAGE CALCULATORS

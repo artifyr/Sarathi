@@ -110,3 +110,76 @@ class MemorySearchManager:
             except Exception:
                 pass
         return results
+
+    def hybrid_search(self, query: str, vectorstore=None, limit: int = 5, rrf_k: int = 60) -> List[Dict[str, Any]]:
+        """
+        Executes Hybrid RAG combining:
+        - Sparse: SQLite FTS5 BM25 keyword matches
+        - Dense: ChromaDB vector similarity embeddings
+        Fuses and re-ranks candidate results using Reciprocal Rank Fusion (RRF).
+        """
+        clean_query = query.strip()
+        if not clean_query:
+            return []
+
+        # 1. Fetch Sparse (FTS5) Candidates
+        sparse_hits = self.search(clean_query, limit=limit * 2)
+
+        # 2. Fetch Dense (ChromaDB) Candidates
+        dense_hits = []
+        if vectorstore is not None:
+            try:
+                # similarity_search_with_relevance_scores or similarity_search
+                if hasattr(vectorstore, "similarity_search"):
+                    raw_docs = vectorstore.similarity_search(clean_query, k=limit * 2)
+                    for d in raw_docs:
+                        dense_hits.append({
+                            "content": d.page_content,
+                            "source": d.metadata.get("source", "vectorstore"),
+                            "role": "rag_document",
+                            "snippet": d.page_content[:250]
+                        })
+            except Exception:
+                pass
+
+        # 3. Reciprocal Rank Fusion (RRF) Scoring: score = sum(1 / (rrf_k + rank))
+        fused_scores: Dict[str, float] = {}
+        item_registry: Dict[str, Dict[str, Any]] = {}
+
+        for rank, hit in enumerate(sparse_hits):
+            # Key candidate by normalized content hash/prefix
+            key = hit.get("content", "").strip()[:300]
+            if not key:
+                continue
+            item_registry[key] = {
+                "role": hit.get("role", "memory"),
+                "snippet": hit.get("snippet", hit.get("content", "")[:250]),
+                "content": hit.get("content", ""),
+                "source": "fts5_sparse"
+            }
+            fused_scores[key] = fused_scores.get(key, 0.0) + (1.0 / (rrf_k + rank + 1))
+
+        for rank, hit in enumerate(dense_hits):
+            key = hit.get("content", "").strip()[:300]
+            if not key:
+                continue
+            if key not in item_registry:
+                item_registry[key] = {
+                    "role": hit.get("role", "rag_document"),
+                    "snippet": hit.get("snippet", hit.get("content", "")[:250]),
+                    "content": hit.get("content", ""),
+                    "source": hit.get("source", "chroma_dense")
+                }
+            fused_scores[key] = fused_scores.get(key, 0.0) + (1.0 / (rrf_k + rank + 1))
+
+        # 4. Sort candidates by fused RRF score descending
+        sorted_keys = sorted(fused_scores.keys(), key=lambda k: fused_scores[k], reverse=True)
+
+        final_ranked = []
+        for k in sorted_keys[:limit]:
+            entry = item_registry[k]
+            entry["rrf_score"] = round(fused_scores[k], 4)
+            final_ranked.append(entry)
+
+        return final_ranked
+
