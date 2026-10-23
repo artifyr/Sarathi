@@ -180,6 +180,20 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                 if not query_text:
                     continue
 
+                # Instant Slash Command Execution (matching TUI behavior)
+                if query_text.startswith("/"):
+                    from sarathi_core.commands import commands
+                    def run_command_in_thread():
+                        with _engine_lock:
+                            try:
+                                cmd_res = commands.execute_capture(query_text, eng)
+                                msg_queue.put({"type": "command_result", "payload": {"command": query_text, "result": cmd_res}})
+                            except Exception as e:
+                                msg_queue.put({"type": "error", "payload": {"error": f"Command error: {e}"}})
+
+                    await loop.run_in_executor(None, run_command_in_thread)
+                    continue
+
                 cancel_evt = threading.Event()
                 eng.cancellation_event = cancel_evt
 

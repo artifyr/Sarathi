@@ -947,6 +947,27 @@ How can I help you today?</div>
                         attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                         currentAssistantBody = null;
                     }
+                } else if (data.type === 'command_result') {
+                    const cmdText = data.payload.command.trim().toLowerCase();
+                    if (cmdText === '/clear' || cmdText === '/new') {
+                        // Reset conversation UI instantly
+                        const container = document.getElementById('messages');
+                        container.innerHTML = `
+                            <div class="message-row">
+                                <div class="avatar avatar-sarathi">रथ</div>
+                                <div class="message-content-wrapper">
+                                    <div class="message-body">${escapeHtml(data.payload.result)}</div>
+                                </div>
+                            </div>
+                        `;
+                    } else {
+                        const body = appendAssistantRow(data.payload.result);
+                        attachActionButtons(body.closest('.message-content-wrapper'));
+                    }
+                    currentAssistantBody = null;
+                    setGeneratingState(false);
+                    fetchStatus();
+                    fetchMemory();
                 } else if (data.type === 'error') {
                     appendAssistantRow(`Error: ${data.payload.error}`);
                     currentAssistantBody = null;

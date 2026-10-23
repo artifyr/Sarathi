@@ -44,6 +44,43 @@ class CommandRegistry:
 
         return False
 
+    def execute_capture(self, command_line: str, engine, render_header_fn=None) -> str:
+        """Executes a slash command and captures all console output cleanly as plain text."""
+        import io
+        from rich.console import Console
+        clean_input = command_line.strip().strip('"').strip("'")
+        if not clean_input.startswith("/"):
+            return ""
+
+        parts = clean_input.split(" ", 1)
+        cmd = parts[0].lower()
+        args_str = parts[1] if len(parts) > 1 else ""
+
+        if cmd not in self.handlers:
+            return f"Unknown command '{cmd}'. Type /help for available commands."
+
+        if render_header_fn is None:
+            render_header_fn = lambda eng: None
+
+        string_io = io.StringIO()
+        capture_console = Console(file=string_io, force_terminal=False, width=100)
+
+        import sys
+        cmd_mod = sys.modules.get("sarathi_core.commands")
+        original_console = getattr(cmd_mod, "console", None) if cmd_mod else None
+        if cmd_mod:
+            cmd_mod.console = capture_console
+        try:
+            self.handlers[cmd]["func"](engine, args_str, render_header_fn)
+        except Exception as e:
+            return f"Error executing {cmd}: {e}"
+        finally:
+            if cmd_mod and original_console:
+                cmd_mod.console = original_console
+
+        captured = string_io.getvalue().strip()
+        return captured if captured else f"Executed {cmd} successfully."
+
     def handle_drag_and_drop_ingest(self, engine, path_str: str):
         """Processes files or folders dragged and dropped directly into the terminal."""
         console.print(f"\n[bold cyan][Ingest] File/Folder Drag-and-Drop Detected:[/] {path_str}")
