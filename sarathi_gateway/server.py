@@ -312,12 +312,14 @@ async def websocket_agent_endpoint(websocket: WebSocket):
 
                             final_res = eng.run_agent_turn(query_text)
                             
-                            # Append to session history and persist
+                            # Append to session history and persist with secret redaction
+                            from sarathi_core.tinyjuice import tiny_juice
+                            sanitized_answer = tiny_juice.redact_secrets(final_res)
                             session["history"].append({"role": "user", "content": query_text})
-                            session["history"].append({"role": "assistant", "content": final_res})
+                            session["history"].append({"role": "assistant", "content": sanitized_answer})
                             save_session_to_disk(session_id)
 
-                            msg_queue.put({"type": "final_answer", "payload": {"answer": final_res, "session_id": session_id, "title": session["title"]}})
+                            msg_queue.put({"type": "final_answer", "payload": {"answer": sanitized_answer, "session_id": session_id, "title": session["title"]}})
                         except Exception as e:
                             msg_queue.put({"type": "error", "payload": {"error": str(e)}})
                         finally:

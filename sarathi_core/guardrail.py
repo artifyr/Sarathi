@@ -77,14 +77,15 @@ class SarathiGuardrail:
         if not is_safe:
             raise SecurityGuardrailError(f"Access Denied: Path '{target}' is outside the permitted safe working directory.")
 
-        # Protect core engine files from write modifications
+        # Protect core engine files and root configuration secrets from direct model overwrites/edits
         if write_mode:
             forbidden_files = {
                 "engine.py", "sarathi.py", "guardrail.py",
-                "config_manager.py", "ingestion.py", "commands.py", "completer.py", "tools.py"
+                "config_manager.py", "ingestion.py", "commands.py", "completer.py", "tools.py",
+                "config.yaml", "config.local.yaml", ".env", ".env.local"
             }
-            if target.name in forbidden_files:
-                raise SecurityGuardrailError(f"Guardrail Block: Modification of core system file '{target.name}' is strictly prohibited.")
+            if target.name.lower() in forbidden_files:
+                raise SecurityGuardrailError(f"Guardrail Block: Modification of sensitive system file '{target.name}' is strictly prohibited.")
 
         return target
 

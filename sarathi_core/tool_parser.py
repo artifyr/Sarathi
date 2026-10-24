@@ -105,11 +105,15 @@ def remove_tool_call_artifacts(text: str) -> str:
     """Removes JSON tool codeblocks and raw tool call signatures from display text."""
     if not text:
         return text
-    # Remove markdown fenced json code blocks containing "tool": or "function":
-    t = re.sub(r'```(?:json)?\s*\{[\s\S]*?"(?:tool|function|name)"[\s\S]*?\}\s*```', '', text, flags=re.IGNORECASE)
-    # Remove standalone balanced json blocks containing "tool":
+    # 1. Remove markdown fenced json code blocks containing "tool": or "function":
+    t = re.sub(r'```+(?:json)?\s*\{[\s\S]*?"(?:tool|function|name)"[\s\S]*?\}\s*```+', '', text, flags=re.IGNORECASE)
+    # 2. Remove unclosed or malformed tool json blocks with backticks
+    t = re.sub(r'```+(?:json)?\s*\{[\s\S]*?"(?:tool|function|name)"[\s\S]*$', '', text, flags=re.IGNORECASE)
+    # 3. Remove standalone balanced json blocks containing "tool":
     t = re.sub(r'\{[\s\r\n]*"(?:tool|function|name)"\s*:[\s\S]*?\}', '', t, flags=re.IGNORECASE)
-    # Remove DeepSeek/LLaMA tool call tags
+    # 4. Remove unclosed standalone tool call JSON
+    t = re.sub(r'\{[\s\r\n]*"(?:tool|function|name)"\s*:[\s\S]*$', '', t, flags=re.IGNORECASE)
+    # 5. Remove DeepSeek/LLaMA tool call tags
     t = re.sub(r'<\|(?:tool|action)[^>]*\|>[\s\S]*?<\|(?:tool|action)[^>]*\|>', '', t, flags=re.IGNORECASE)
     t = re.sub(r'<\|.*?\|>', '', t)
     return t.strip()

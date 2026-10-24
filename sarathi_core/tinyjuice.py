@@ -96,12 +96,17 @@ class TinyJuiceCompressor:
             # NVIDIA / OpenRouter / OpenAI / Firecrawl keys
             (r'nvapi-[A-Za-z0-9\-_]{20,}', '***REDACTED_NVIDIA_API_KEY***'),
             (r'sk-or-v1-[a-f0-9]{32,}', '***REDACTED_OPENROUTER_KEY***'),
-            (r'sk-[A-Za-z0-9]{20,}', '***REDACTED_API_KEY***'),
+            (r'sk-ant-[A-Za-z0-9\-_]{20,}', '***REDACTED_ANTHROPIC_KEY***'),
+            (r'sk-[A-Za-z0-9\-_]{20,}', '***REDACTED_API_KEY***'),
             (r'fc-[a-f0-9]{20,}', '***REDACTED_FIRECRAWL_KEY***'),
+            (r'skfc_[a-zA-Z0-9\-_]{20,}', '***REDACTED_FIRECRAWL_KEY***'),
+            # AWS & Cloud Keys
+            (r'AKIA[0-9A-Z]{16}', '***REDACTED_AWS_ACCESS_KEY***'),
             # GitHub Tokens
             (r'gh[pousr]-[A-Za-z0-9_]{30,}', '***REDACTED_GITHUB_TOKEN***'),
-            # Generic Bearer tokens
+            # Generic Bearer tokens & generic API key patterns
             (r'(Bearer\s+)[A-Za-z0-9\-_\.]{20,}', r'\1***REDACTED_BEARER_TOKEN***'),
+            (r'(?i)(?:api[_-]?key|secret|password|token)\s*[:=]\s*["\']?([a-zA-Z0-9\-_\.]{16,})["\']?', '***REDACTED_CREDENTIAL***'),
             # Private keys
             (r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----', '***REDACTED_PRIVATE_KEY***'),
         ]

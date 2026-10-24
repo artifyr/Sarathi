@@ -225,7 +225,8 @@ def read_file(engine, file_path: str) -> str:
         content = f.read(12000)
 
     from sarathi_core.tinyjuice import tiny_juice
-    compressed_content = tiny_juice.compress_context_file(content, max_chars=8000)
+    sanitized_content = tiny_juice.redact_secrets(content)
+    compressed_content = tiny_juice.compress_context_file(sanitized_content, max_chars=8000)
     return f"--- Content of {valid_path.name} ---\n{compressed_content}"
 
 def write_file(engine, file_path: str, content: str, overwrite: bool = False) -> str:
