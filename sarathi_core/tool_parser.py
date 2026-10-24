@@ -87,18 +87,39 @@ def is_potential_tool_call(accumulated_text: str) -> bool:
     return any(marker in norm for marker in tool_markers)
 
 def strip_markdown(text: str) -> str:
-    """Strips Markdown syntax (headers, bold, italics, inline backticks, bullet symbols) into clean terminal text."""
+    """
+    Cleans markdown headers and list styling for display while strictly preserving code fences
+    (```lang ... ```) and inline code (`...`) so syntax highlighting and copy buttons function properly.
+    """
     if not text:
         return text
-    # Remove markdown headers: e.g. ## Title -> Title
-    t = re.sub(r'^(?:[ \t]*#+[ \t]+)', '', text, flags=re.MULTILINE)
-    # Remove bold & italics: e.g. **bold**, *italic*, __bold__, _italic_
+
+    # Protect fenced code blocks and inline code with token placeholders that contain no underscores or asterisks
+    code_blocks = []
+    def save_block(m):
+        code_blocks.append(m.group(0))
+        return f"\x00SARATHICODEBLOCK{len(code_blocks)-1}\x00"
+
+    # 1. Match fenced code blocks (supporting any language tag, optional whitespace, and \r?\n)
+    t = re.sub(r'```[a-zA-Z0-9_\-]*[ \t]*\r?\n[\s\S]*?```', save_block, text)
+
+    # 2. Match inline code snippets
+    t = re.sub(r'`[^`\r\n]+`', save_block, t)
+
+    # 3. Remove markdown headers: e.g. ## Title -> Title
+    t = re.sub(r'^(?:[ \t]*#+[ \t]+)', '', t, flags=re.MULTILINE)
+
+    # 4. Remove bold & italics: e.g. **bold**, *italic*, __bold__, _italic_
     t = re.sub(r'[*_]{2,3}(.*?)[*_]{2,3}', r'\1', t)
     t = re.sub(r'[*_](.*?)[*_]', r'\1', t)
-    # Remove inline backticks: e.g. `code` -> code
-    t = re.sub(r'`([^`]+)`', r'\1', t)
-    # Convert markdown bullet points (* or +) to standard clean hyphens
+
+    # 5. Convert markdown bullet points (* or +) to standard clean hyphens
     t = re.sub(r'^[ \t]*[*+][ \t]+', '- ', t, flags=re.MULTILINE)
+
+    # 6. Restore preserved code blocks
+    for idx, cb in enumerate(code_blocks):
+        t = t.replace(f"\x00SARATHICODEBLOCK{idx}\x00", cb)
+
     return t
 
 def remove_tool_call_artifacts(text: str) -> str:

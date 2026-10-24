@@ -44,3 +44,24 @@ def test_clean_model_output_for_display():
     assert "<tool_call>" not in cleaned
     assert "Prefix text" in cleaned
     assert "Postfix explanation" in cleaned
+
+def test_clean_model_output_preserves_codeblocks():
+    raw = (
+        "Here is the code snippet:\n\n"
+        "```html\n"
+        "<!DOCTYPE html>\n"
+        "<html>\n"
+        "  <button onclick=\"alert('hi')\">Click</button>\n"
+        "</html>\n"
+        "```\n\n"
+        "Also see `config.yaml` for options.\n"
+        "**Important:** do not edit directly."
+    )
+    cleaned = clean_model_output_for_display(raw)
+    assert "```html" in cleaned
+    assert "button onclick" in cleaned
+    assert "```" in cleaned
+    assert "`config.yaml`" in cleaned
+    assert "**Important:**" not in cleaned
+    assert "Important: do not edit directly." in cleaned
+

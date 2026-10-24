@@ -575,7 +575,8 @@ class SarathiEngine:
             '{"tool": "<tool_name>", "args": {<arguments>}}\n'
             "You can invoke tools multiple times across successive steps until the objective is completed.\n"
             "OUTPUT FORMATTING MANDATE:\n"
-            "Deliver your final answers strictly in clean plain text. Do NOT use Markdown formatting (no # headings, no **bold**, no *italics*, no inline `backticks`, and no markdown bullet symbols).\n"
+            "- When writing explanations, use clean, readable technical prose.\n"
+            "- CRITICAL FOR CODE & SCRIPTS: Whenever outputting code, HTML, CSS, JavaScript, shell commands, or configuration snippets, ALWAYS wrap them in standard Markdown fenced code blocks with the language identifier (e.g. ```html ... ```, ```python ... ```, ```bash ... ```) so that the user interface can highlight syntax and provide copy buttons.\n"
         )
         return system_prompt
 
