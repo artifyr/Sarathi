@@ -7,6 +7,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Highlight.js dark code theme and marked.js markdown parser -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <style>
         :root {
             /* OpenWebUI Precision Dark Palette */
@@ -189,11 +193,73 @@
             white-space: nowrap;
         }
 
+        /* Chat Sessions Drawer in Sidebar */
+        .session-drawer-list {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 200px;
+            overflow-y: auto;
+            padding-right: 2px;
+        }
+
+        .session-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            border-radius: var(--radius-sm);
+            cursor: pointer;
+            color: var(--text-secondary);
+            font-size: 0.82rem;
+            background: transparent;
+            border: 1px solid transparent;
+            transition: var(--transition);
+        }
+
+        .session-item:hover {
+            background: var(--bg-sidebar-hover);
+            color: var(--text-primary);
+        }
+
+        .session-item.active {
+            background: #282828;
+            color: #ffffff;
+            border-color: #383838;
+            font-weight: 500;
+        }
+
+        .session-title-text {
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            flex: 1;
+        }
+
+        .session-delete-btn {
+            opacity: 0;
+            background: transparent;
+            border: none;
+            color: var(--text-tertiary);
+            cursor: pointer;
+            padding: 2px 4px;
+            border-radius: 4px;
+            transition: opacity 0.15s ease, color 0.15s ease;
+        }
+
+        .session-item:hover .session-delete-btn {
+            opacity: 1;
+        }
+
+        .session-delete-btn:hover {
+            color: var(--danger);
+        }
+
         .memory-scroll {
             display: flex;
             flex-direction: column;
             gap: 6px;
-            flex: 1;
+            max-height: 150px;
             overflow-y: auto;
             padding-right: 2px;
         }
@@ -357,7 +423,102 @@
             font-size: 0.93rem;
             color: var(--text-primary);
             overflow-wrap: break-word;
-            white-space: pre-wrap;
+        }
+
+        .message-body p {
+            margin-bottom: 0.75rem;
+        }
+
+        .message-body p:last-child {
+            margin-bottom: 0;
+        }
+
+        .message-body pre {
+            margin: 10px 0;
+            border-radius: var(--radius-md);
+            background: #1e1e1e !important;
+            border: 1px solid #333333;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .code-block-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 6px 14px;
+            background: #282828;
+            border-bottom: 1px solid #333333;
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .code-copy-btn {
+            background: transparent;
+            border: 1px solid #444;
+            color: var(--text-secondary);
+            padding: 3px 8px;
+            border-radius: var(--radius-sm);
+            font-size: 0.72rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            transition: var(--transition);
+        }
+
+        .code-copy-btn:hover {
+            background: #383838;
+            color: #ffffff;
+            border-color: #555;
+        }
+
+        .message-body code {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.85rem;
+        }
+
+        .message-body pre code {
+            display: block;
+            padding: 12px 14px;
+            overflow-x: auto;
+            background: transparent !important;
+        }
+
+        .message-body :not(pre) > code {
+            background: #2a2a2a;
+            color: #fca5a5;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 0.82rem;
+        }
+
+        .message-body table {
+            border-collapse: collapse;
+            margin: 12px 0;
+            width: 100%;
+            font-size: 0.88rem;
+        }
+
+        .message-body th, .message-body td {
+            border: 1px solid #383838;
+            padding: 8px 12px;
+            text-align: left;
+        }
+
+        .message-body th {
+            background: #252525;
+            font-weight: 600;
+        }
+
+        .message-body ul, .message-body ol {
+            padding-left: 20px;
+            margin-bottom: 0.75rem;
+        }
+
+        .message-body li {
+            margin-bottom: 4px;
         }
 
         .message-body.user-text {
@@ -368,7 +529,7 @@
             display: inline-block;
             max-width: 85%;
             margin-left: auto;
-            white-space: normal;
+            white-space: pre-wrap;
         }
 
         .message-row.user-row {
@@ -767,13 +928,21 @@
             </div>
         </div>
 
-        <button class="sidebar-action-btn" onclick="resetChatSession()">
+        <button class="sidebar-action-btn" onclick="startNewChat()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="12" y1="5" x2="12" y2="19"></line>
                 <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
             <span>New Chat Session</span>
         </button>
+
+        <div class="sidebar-section-title">
+            <span>Conversations</span>
+            <span id="session-count" style="font-size: 0.68rem; color: var(--text-tertiary);">0</span>
+        </div>
+        <div class="session-drawer-list" id="session-list-container">
+            <div style="font-size: 0.75rem; color: var(--text-tertiary); text-align: center; padding: 8px;">No saved chats</div>
+        </div>
 
         <div class="sidebar-section-title">Telemetry & System</div>
         <div class="info-card">
@@ -866,12 +1035,85 @@ How can I help you today?</div>
 
     <script>
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${wsProtocol}//${window.location.host}/ws/agent`;
-        let ws = null;
         
+        // Active Session State
+        let currentSessionId = localStorage.getItem('sarathi_active_session_id') || `sess_${Date.now()}`;
+        localStorage.setItem('sarathi_active_session_id', currentSessionId);
+
+        let ws = null;
         let isGenerating = false;
         let currentAssistantBody = null;
+        let currentAssistantRaw = '';
         let lastUserQuery = '';
+
+        function getWsUrl() {
+            return `${wsProtocol}//${window.location.host}/ws/agent?session_id=${encodeURIComponent(currentSessionId)}`;
+        }
+
+        // Configure marked.js options
+        if (typeof marked !== 'undefined') {
+            marked.setOptions({
+                gfm: true,
+                breaks: true,
+                mangle: false,
+                headerIds: false
+            });
+        }
+
+        function renderMarkdown(rawText) {
+            if (!rawText) return '';
+            if (typeof marked !== 'undefined') {
+                try {
+                    return marked.parse(rawText);
+                } catch (e) {
+                    return escapeHtml(rawText);
+                }
+            }
+            return escapeHtml(rawText);
+        }
+
+        function decorateCodeBlocks(container) {
+            if (!container) return;
+            const pres = container.querySelectorAll('pre');
+            pres.forEach(pre => {
+                if (pre.querySelector('.code-block-header')) return;
+                const codeElem = pre.querySelector('code');
+                let lang = 'code';
+                if (codeElem) {
+                    const match = codeElem.className.match(/language-([a-zA-Z0-9_\-]+)/);
+                    if (match) lang = match[1];
+                    if (typeof hljs !== 'undefined') {
+                        try {
+                            hljs.highlightElement(codeElem);
+                        } catch (e) {}
+                    }
+                }
+
+                // Add header with language label and Copy Code button
+                const header = document.createElement('div');
+                header.className = 'code-block-header';
+                header.innerHTML = `
+                    <span>${escapeHtml(lang)}</span>
+                    <button class="code-copy-btn" onclick="copyCodeBlock(this)">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                        Copy
+                    </button>
+                `;
+                pre.insertBefore(header, pre.firstChild);
+            });
+        }
+
+        function copyCodeBlock(btn) {
+            const pre = btn.closest('pre');
+            if (!pre) return;
+            const codeElem = pre.querySelector('code');
+            const text = codeElem ? codeElem.innerText : pre.innerText;
+            navigator.clipboard.writeText(text).then(() => {
+                const orig = btn.innerHTML;
+                btn.innerText = 'Copied!';
+                setTimeout(() => { btn.innerHTML = orig; }, 1800);
+            });
+        }
 
         function setGeneratingState(generating) {
             isGenerating = generating;
@@ -906,19 +1148,26 @@ How can I help you today?</div>
             }
             setGeneratingState(false);
             if (currentAssistantBody) {
-                currentAssistantBody.innerText += "\n[Stopped by user]";
+                currentAssistantRaw += "\n\n*[Stopped by user]*";
+                currentAssistantBody.innerHTML = renderMarkdown(currentAssistantRaw);
+                decorateCodeBlocks(currentAssistantBody);
                 attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                 currentAssistantBody = null;
+                currentAssistantRaw = '';
             }
         }
 
         function connectWebSocket() {
-            ws = new WebSocket(wsUrl);
+            if (ws) {
+                try { ws.close(); } catch (e) {}
+            }
+            ws = new WebSocket(getWsUrl());
 
             ws.onopen = () => {
                 document.getElementById('header-status').innerText = 'Online';
                 fetchStatus();
                 fetchMemory();
+                fetchSessions();
             };
 
             ws.onmessage = (event) => {
@@ -926,9 +1175,12 @@ How can I help you today?</div>
 
                 if (data.type === 'token') {
                     if (!currentAssistantBody) {
+                        currentAssistantRaw = '';
                         currentAssistantBody = appendAssistantRow('');
                     }
-                    currentAssistantBody.innerText += data.payload.token;
+                    currentAssistantRaw += data.payload.token;
+                    // Real-time token streaming with throttled markdown rendering
+                    currentAssistantBody.innerHTML = renderMarkdown(currentAssistantRaw);
                     scrollBottom();
                 } else if (data.type === 'tool_call') {
                     appendToolCallBadge(data.payload.tool, data.payload.args);
@@ -936,16 +1188,22 @@ How can I help you today?</div>
                     appendHITLCard(data.payload);
                 } else if (data.type === 'final_answer') {
                     if (currentAssistantBody) {
+                        currentAssistantBody.innerHTML = renderMarkdown(data.payload.answer || currentAssistantRaw);
+                        decorateCodeBlocks(currentAssistantBody);
                         attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                     }
                     currentAssistantBody = null;
+                    currentAssistantRaw = '';
                     setGeneratingState(false);
                     fetchMemory();
+                    fetchSessions();
                 } else if (data.type === 'stopped') {
                     setGeneratingState(false);
                     if (currentAssistantBody) {
+                        decorateCodeBlocks(currentAssistantBody);
                         attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                         currentAssistantBody = null;
+                        currentAssistantRaw = '';
                     }
                 } else if (data.type === 'command_result') {
                     const cmdText = data.payload.command.trim().toLowerCase();
@@ -956,7 +1214,7 @@ How can I help you today?</div>
                             <div class="message-row">
                                 <div class="avatar avatar-sarathi">रथ</div>
                                 <div class="message-content-wrapper">
-                                    <div class="message-body">${escapeHtml(data.payload.result)}</div>
+                                    <div class="message-body">${renderMarkdown(data.payload.result)}</div>
                                 </div>
                             </div>
                         `;
@@ -965,12 +1223,15 @@ How can I help you today?</div>
                         attachActionButtons(body.closest('.message-content-wrapper'));
                     }
                     currentAssistantBody = null;
+                    currentAssistantRaw = '';
                     setGeneratingState(false);
                     fetchStatus();
                     fetchMemory();
+                    fetchSessions();
                 } else if (data.type === 'error') {
                     appendAssistantRow(`Error: ${data.payload.error}`);
                     currentAssistantBody = null;
+                    currentAssistantRaw = '';
                     setGeneratingState(false);
                 }
             };
@@ -980,6 +1241,103 @@ How can I help you today?</div>
                 setGeneratingState(false);
                 setTimeout(connectWebSocket, 2000);
             };
+        }
+
+        async function fetchSessions() {
+            try {
+                const res = await fetch('/api/sessions');
+                const data = await res.json();
+                const list = data.sessions || [];
+                const container = document.getElementById('session-list-container');
+                document.getElementById('session-count').innerText = list.length;
+                
+                if (list.length === 0) {
+                    container.innerHTML = '<div style="font-size: 0.75rem; color: var(--text-tertiary); text-align: center; padding: 8px;">No saved chats</div>';
+                    return;
+                }
+
+                container.innerHTML = '';
+                list.forEach(s => {
+                    const el = document.createElement('div');
+                    el.className = `session-item ${s.id === currentSessionId ? 'active' : ''}`;
+                    el.innerHTML = `
+                        <span class="session-title-text" title="${escapeHtml(s.title)}">${escapeHtml(s.title)}</span>
+                        <button class="session-delete-btn" title="Delete conversation" onclick="deleteSession('${s.id}', event)">✕</button>
+                    `;
+                    el.onclick = () => switchSession(s.id);
+                    container.appendChild(el);
+                });
+            } catch (e) {}
+        }
+
+        async function switchSession(newSessionId) {
+            if (newSessionId === currentSessionId) return;
+            currentSessionId = newSessionId;
+            localStorage.setItem('sarathi_active_session_id', currentSessionId);
+            
+            // Reconnect websocket for newly selected session
+            connectWebSocket();
+
+            // Load session history into UI
+            try {
+                const res = await fetch(`/api/sessions/${newSessionId}`);
+                const data = await res.json();
+                const container = document.getElementById('messages');
+                container.innerHTML = '';
+                const history = data.history || [];
+                
+                if (history.length === 0) {
+                    container.innerHTML = `
+                        <div class="message-row">
+                            <div class="avatar avatar-sarathi">रथ</div>
+                            <div class="message-content-wrapper">
+                                <div class="message-body">Hello! How can I assist you with this task?</div>
+                            </div>
+                        </div>
+                    `;
+                } else {
+                    history.forEach(m => {
+                        if (m.role === 'user') {
+                            appendUserRow(m.content);
+                        } else if (m.role === 'assistant') {
+                            const body = appendAssistantRow(m.content);
+                            attachActionButtons(body.closest('.message-content-wrapper'));
+                        }
+                    });
+                }
+            } catch (e) {}
+            fetchSessions();
+        }
+
+        async function deleteSession(sessId, ev) {
+            ev.stopPropagation();
+            if (confirm("Delete this conversation history?")) {
+                await fetch(`/api/sessions/${sessId}`, { method: 'DELETE' });
+                if (sessId === currentSessionId) {
+                    startNewChat();
+                } else {
+                    fetchSessions();
+                }
+            }
+        }
+
+        function startNewChat() {
+            currentSessionId = `sess_${Date.now()}`;
+            localStorage.setItem('sarathi_active_session_id', currentSessionId);
+            const container = document.getElementById('messages');
+            container.innerHTML = `
+                <div class="message-row">
+                    <div class="avatar avatar-sarathi">रथ</div>
+                    <div class="message-content-wrapper">
+                        <div class="message-body">New session initialized. How can I assist you today?</div>
+                    </div>
+                </div>
+            `;
+            currentAssistantBody = null;
+            currentAssistantRaw = '';
+            setGeneratingState(false);
+            connectWebSocket();
+            fetchSessions();
         }
 
         async function fetchStatus() {
@@ -1021,20 +1379,6 @@ How can I help you today?</div>
             }
         }
 
-        function resetChatSession() {
-            const container = document.getElementById('messages');
-            container.innerHTML = `
-                <div class="message-row">
-                    <div class="avatar avatar-sarathi">रथ</div>
-                    <div class="message-content-wrapper">
-                        <div class="message-body">Chat session reset. How can I assist you?</div>
-                    </div>
-                </div>
-            `;
-            currentAssistantBody = null;
-            setGeneratingState(false);
-        }
-
         function sendMessage(customQuery = null) {
             const input = document.getElementById('user-input');
             const text = (customQuery !== null) ? customQuery : input.value.trim();
@@ -1046,6 +1390,7 @@ How can I help you today?</div>
                 input.value = '';
             }
             currentAssistantBody = null;
+            currentAssistantRaw = '';
             setGeneratingState(true);
 
             ws.send(JSON.stringify({ type: 'query', query: text }));
@@ -1055,7 +1400,6 @@ How can I help you today?</div>
         function retryLastTurn(btnElem) {
             if (isGenerating) return;
             const queryToRetry = lastUserQuery || "Please regenerate your response.";
-            // Remove current assistant row
             const row = btnElem.closest('.message-row');
             if (row) {
                 row.remove();
@@ -1073,7 +1417,6 @@ How can I help you today?</div>
             navigator.clipboard.writeText(textToCopy).then(() => {
                 showToast("Copied response to clipboard");
             }).catch(() => {
-                // Fallback
                 const ta = document.createElement('textarea');
                 ta.value = textToCopy;
                 document.body.appendChild(ta);
@@ -1122,7 +1465,6 @@ How can I help you today?</div>
 
         function updateSlashAutocomplete() {
             const val = inputField.value;
-            // Trigger slash autocomplete when input starts with '/' and is not finished typing a multi-word command
             if (val.startsWith('/')) {
                 const query = val.slice(1).toLowerCase();
                 filteredCommands = SLASH_COMMANDS.filter(c => 
@@ -1156,12 +1498,11 @@ How can I help you today?</div>
                     <div class="slash-item-shortcut">Tab</div>
                 `;
                 el.onmousedown = (e) => {
-                    e.preventDefault(); // Prevent input blur
+                    e.preventDefault();
                     selectSlashCommand(item.cmd);
                 };
                 slashItemsList.appendChild(el);
             });
-            // Ensure selected element is scrolled into view
             const activeElem = slashItemsList.children[selectedSlashIndex];
             if (activeElem) {
                 activeElem.scrollIntoView({ block: 'nearest' });
@@ -1218,7 +1559,6 @@ How can I help you today?</div>
             }
         });
 
-        // Close slash popup if user clicks outside
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.input-outer-container')) {
                 closeSlashPopup();
@@ -1241,12 +1581,14 @@ How can I help you today?</div>
             row.innerHTML = `
                 <div class="avatar avatar-sarathi">रथ</div>
                 <div class="message-content-wrapper">
-                    <div class="message-body">${escapeHtml(text)}</div>
+                    <div class="message-body">${renderMarkdown(text)}</div>
                 </div>
             `;
             container.appendChild(row);
+            const body = row.querySelector('.message-body');
+            decorateCodeBlocks(body);
             scrollBottom();
-            return row.querySelector('.message-body');
+            return body;
         }
 
         function attachActionButtons(wrapper) {

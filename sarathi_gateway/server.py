@@ -46,6 +46,107 @@ def get_engine() -> SarathiEngine:
                 _engine.initialize()
     return _engine
 
+# Session Store: session_id -> { "history": [...], "engine": SarathiEngine, "lock": threading.Lock(), "cancellation": threading.Event() }
+_sessions: Dict[str, Dict[str, Any]] = {}
+_sessions_dir = Path("./sarathi_memory/sessions")
+_sessions_dir.mkdir(parents=True, exist_ok=True)
+
+def get_session(session_id: str) -> Dict[str, Any]:
+    global _sessions
+    with _engine_lock:
+        if session_id not in _sessions:
+            eng = SarathiEngine()
+            eng.initialize()
+            
+            # Load stored session history if available
+            hist_file = _sessions_dir / f"{session_id}.json"
+            history = []
+            title = "New Chat"
+            if hist_file.exists():
+                try:
+                    with open(hist_file, "r", encoding="utf-8") as f:
+                        saved = json.load(f)
+                        history = saved.get("history", [])
+                        title = saved.get("title", "Saved Chat")
+                except Exception:
+                    pass
+
+            eng.conversation_history = list(history)
+            _sessions[session_id] = {
+                "id": session_id,
+                "title": title,
+                "engine": eng,
+                "lock": threading.Lock(),
+                "history": history,
+                "created_at": datetime.now().isoformat()
+            }
+        return _sessions[session_id]
+
+def save_session_to_disk(session_id: str):
+    sess = _sessions.get(session_id)
+    if not sess:
+        return
+    hist_file = _sessions_dir / f"{session_id}.json"
+    data = {
+        "id": session_id,
+        "title": sess.get("title", "New Chat"),
+        "history": sess.get("history", []),
+        "updated_at": datetime.now().isoformat()
+    }
+    try:
+        with open(hist_file, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+    except Exception:
+        pass
+
+@app.get("/api/sessions")
+def list_sessions():
+    """Lists saved session summaries for the WebUI conversation drawer."""
+    sessions_list = []
+    for f in _sessions_dir.glob("*.json"):
+        try:
+            with open(f, "r", encoding="utf-8") as fp:
+                d = json.load(fp)
+                sessions_list.append({
+                    "id": d.get("id", f.stem),
+                    "title": d.get("title", "Chat Session"),
+                    "updated_at": d.get("updated_at", "")
+                })
+        except Exception:
+            pass
+    # Also include in-memory sessions not yet persisted
+    for s_id, s_data in _sessions.items():
+        if not any(item["id"] == s_id for item in sessions_list):
+            sessions_list.append({
+                "id": s_id,
+                "title": s_data.get("title", "New Chat"),
+                "updated_at": s_data.get("created_at", "")
+            })
+    # Sort latest first
+    sessions_list.sort(key=lambda x: x.get("updated_at", ""), reverse=True)
+    return {"sessions": sessions_list}
+
+@app.get("/api/sessions/{session_id}")
+def get_session_detail(session_id: str):
+    sess = get_session(session_id)
+    return {
+        "id": session_id,
+        "title": sess.get("title", "Chat Session"),
+        "history": sess.get("history", [])
+    }
+
+@app.delete("/api/sessions/{session_id}")
+def delete_session(session_id: str):
+    with _engine_lock:
+        _sessions.pop(session_id, None)
+    hist_file = _sessions_dir / f"{session_id}.json"
+    if hist_file.exists():
+        try:
+            hist_file.unlink()
+        except Exception:
+            pass
+    return {"status": "ok", "deleted": session_id}
+
 @app.get("/api/status", response_model=SystemStatusResponse)
 def get_system_status():
     eng = get_engine()
@@ -92,18 +193,16 @@ def hitl_respond(resp: HITLApprovalResponse):
 @app.websocket("/ws/agent")
 async def websocket_agent_endpoint(websocket: WebSocket):
     """
-    Real-time bidirectional WebSocket streaming endpoint.
-    Sends:
-      - token: live text streaming
-      - tool_call: tool invocation badge
-      - hitl_request: interactive confirmation modal
-      - final_answer: completed response
-    Receives:
-      - query: run a new turn
-      - hitl_response: approve or deny a pending tool
+    Real-time bidirectional WebSocket streaming endpoint with Multi-Client / Multi-Tab Session Isolation.
+    Query param: ?session_id=<id>
     """
     await websocket.accept()
-    eng = get_engine()
+    query_params = dict(websocket.query_params)
+    session_id = query_params.get("session_id", "default_session")
+
+    session = get_session(session_id)
+    eng: SarathiEngine = session["engine"]
+    sess_lock: threading.Lock = session["lock"]
     loop = asyncio.get_running_loop()
 
     # Threadsafe message queue from engine background thread to async websocket
@@ -184,10 +283,13 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                 if query_text.startswith("/"):
                     from sarathi_core.commands import commands
                     def run_command_in_thread():
-                        with _engine_lock:
+                        with sess_lock:
                             try:
                                 cmd_res = commands.execute_capture(query_text, eng)
                                 msg_queue.put({"type": "command_result", "payload": {"command": query_text, "result": cmd_res}})
+                                if query_text.strip().lower() in ["/clear", "/new"]:
+                                    session["history"] = []
+                                    save_session_to_disk(session_id)
                             except Exception as e:
                                 msg_queue.put({"type": "error", "payload": {"error": f"Command error: {e}"}})
 
@@ -198,13 +300,23 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                 eng.cancellation_event = cancel_evt
 
                 def run_turn_in_thread():
-                    with _engine_lock:
+                    with sess_lock:
                         eng.token_callback = token_cb
                         eng.tool_callback = tool_cb
                         eng.hitl_callback = hitl_cb
                         try:
+                            # Update session title from first user query if still default
+                            if session.get("title") in ["New Chat", "Chat Session"] or not session.get("title"):
+                                session["title"] = query_text[:32] + ("..." if len(query_text) > 32 else "")
+
                             final_res = eng.run_agent_turn(query_text)
-                            msg_queue.put({"type": "final_answer", "payload": {"answer": final_res}})
+                            
+                            # Append to session history and persist
+                            session["history"].append({"role": "user", "content": query_text})
+                            session["history"].append({"role": "assistant", "content": final_res})
+                            save_session_to_disk(session_id)
+
+                            msg_queue.put({"type": "final_answer", "payload": {"answer": final_res, "session_id": session_id, "title": session["title"]}})
                         except Exception as e:
                             msg_queue.put({"type": "error", "payload": {"error": str(e)}})
                         finally:
