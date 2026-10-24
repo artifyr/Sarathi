@@ -10,7 +10,7 @@
     <!-- Highlight.js dark code theme and marked.js markdown parser -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/atom-one-dark.min.css">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/lib/marked.umd.js"></script>
     <style>
         :root {
             /* OpenWebUI Precision Dark Palette */
@@ -1050,24 +1050,28 @@ How can I help you today?</div>
             return `${wsProtocol}//${window.location.host}/ws/agent?session_id=${encodeURIComponent(currentSessionId)}`;
         }
 
-        // Configure marked.js options
-        if (typeof marked !== 'undefined') {
-            marked.setOptions({
-                gfm: true,
-                breaks: true,
-                mangle: false,
-                headerIds: false
-            });
+        // Configure marked.js options safely
+        try {
+            if (typeof marked !== 'undefined') {
+                if (typeof marked.setOptions === 'function') {
+                    marked.setOptions({
+                        gfm: true,
+                        breaks: true
+                    });
+                }
+            }
+        } catch (e) {
+            console.warn("marked config notice:", e);
         }
 
         function renderMarkdown(rawText) {
             if (!rawText) return '';
-            if (typeof marked !== 'undefined') {
-                try {
+            try {
+                if (typeof marked !== 'undefined' && typeof marked.parse === 'function') {
                     return marked.parse(rawText);
-                } catch (e) {
-                    return escapeHtml(rawText);
                 }
+            } catch (e) {
+                console.warn("Markdown render error:", e);
             }
             return escapeHtml(rawText);
         }
@@ -1168,6 +1172,7 @@ How can I help you today?</div>
                 fetchStatus();
                 fetchMemory();
                 fetchSessions();
+                loadSessionHistory(currentSessionId);
             };
 
             ws.onmessage = (event) => {
@@ -1187,16 +1192,20 @@ How can I help you today?</div>
                 } else if (data.type === 'hitl_request') {
                     appendHITLCard(data.payload);
                 } else if (data.type === 'final_answer') {
-                    if (currentAssistantBody) {
-                        currentAssistantBody.innerHTML = renderMarkdown(data.payload.answer || currentAssistantRaw);
+                    const finalAns = data.payload.answer || currentAssistantRaw;
+                    if (!currentAssistantBody) {
+                        currentAssistantBody = appendAssistantRow(finalAns);
+                    } else {
+                        currentAssistantBody.innerHTML = renderMarkdown(finalAns);
                         decorateCodeBlocks(currentAssistantBody);
-                        attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                     }
+                    attachActionButtons(currentAssistantBody.closest('.message-content-wrapper'));
                     currentAssistantBody = null;
                     currentAssistantRaw = '';
                     setGeneratingState(false);
                     fetchMemory();
                     fetchSessions();
+                    scrollBottom();
                 } else if (data.type === 'stopped') {
                     setGeneratingState(false);
                     if (currentAssistantBody) {
@@ -1270,6 +1279,28 @@ How can I help you today?</div>
             } catch (e) {}
         }
 
+        async function loadSessionHistory(sessId) {
+            try {
+                const res = await fetch(`/api/sessions/${sessId}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                const container = document.getElementById('messages');
+                const history = data.history || [];
+                if (history.length > 0) {
+                    container.innerHTML = '';
+                    history.forEach(m => {
+                        if (m.role === 'user') {
+                            appendUserRow(m.content);
+                        } else if (m.role === 'assistant') {
+                            const body = appendAssistantRow(m.content);
+                            attachActionButtons(body.closest('.message-content-wrapper'));
+                        }
+                    });
+                    scrollBottom();
+                }
+            } catch (e) {}
+        }
+
         async function switchSession(newSessionId) {
             if (newSessionId === currentSessionId) return;
             currentSessionId = newSessionId;
@@ -1279,33 +1310,7 @@ How can I help you today?</div>
             connectWebSocket();
 
             // Load session history into UI
-            try {
-                const res = await fetch(`/api/sessions/${newSessionId}`);
-                const data = await res.json();
-                const container = document.getElementById('messages');
-                container.innerHTML = '';
-                const history = data.history || [];
-                
-                if (history.length === 0) {
-                    container.innerHTML = `
-                        <div class="message-row">
-                            <div class="avatar avatar-sarathi">रथ</div>
-                            <div class="message-content-wrapper">
-                                <div class="message-body">Hello! How can I assist you with this task?</div>
-                            </div>
-                        </div>
-                    `;
-                } else {
-                    history.forEach(m => {
-                        if (m.role === 'user') {
-                            appendUserRow(m.content);
-                        } else if (m.role === 'assistant') {
-                            const body = appendAssistantRow(m.content);
-                            attachActionButtons(body.closest('.message-content-wrapper'));
-                        }
-                    });
-                }
-            } catch (e) {}
+            await loadSessionHistory(newSessionId);
             fetchSessions();
         }
 
