@@ -451,6 +451,62 @@ def cmd_help(engine, args: str, render_header_fn):
         console.print(f"  [bold yellow]{cmd.ljust(12)}[/bold yellow] : {info['description']}")
     console.print()
 
+@commands.register("/schedule", "Manage background cron jobs: /schedule [list|add <cron> <prompt>|remove <id>]")
+def cmd_schedule(engine, args: str, render_header_fn):
+    from sarathi_core.scheduler import scheduler
+    scheduler.start(engine)
+    parts = args.strip().split()
+    subcmd = parts[0].lower() if parts else "list"
+
+    if subcmd in ["list", "ls"]:
+        jobs = scheduler.list_jobs()
+        if not jobs:
+            console.print("\n[yellow]No scheduled background jobs active.[/yellow]")
+            console.print("[dim]Use /schedule add \"*/15 * * * *\" \"Check repo status\" to create one.[/dim]\n")
+            return
+
+        from rich import box
+        table = Table(title="Sarathi Scheduled Background Jobs", border_style="cyan", box=box.ASCII)
+        table.add_column("Job ID", style="bold cyan")
+        table.add_column("Cron", style="bold yellow")
+        table.add_column("Prompt / Objective", style="white")
+        table.add_column("Runs", style="green")
+        table.add_column("Last Run", style="dim")
+
+        for j in jobs:
+            table.add_row(j.get("id", ""), j.get("cron", ""), j.get("prompt", "")[:45], str(j.get("run_count", 0)), str(j.get("last_run", "never")))
+        console.print()
+        console.print(table)
+        console.print()
+
+    elif subcmd == "add":
+        import shlex
+        try:
+            tokens = shlex.split(args.strip())
+            # tokens: ['add', '<cron>', '<prompt>']
+            if len(tokens) < 3:
+                console.print("\n[bold yellow]Usage:[/] /schedule add \"<cron_expr>\" \"<prompt/objective>\"\nExample: /schedule add \"0 9 * * *\" \"Run git status and summarize\"\n")
+                return
+            cron_expr = tokens[1]
+            prompt = tokens[2]
+            j_id = scheduler.add_job(cron_expr, prompt)
+            console.print(f"\n[bold green][OK] Job '{j_id}' registered successfully![/bold green] Cron: [cyan]{cron_expr}[/cyan]\n")
+        except Exception as e:
+            console.print(f"\n[bold red]Error adding job: {e}[/bold red]\n")
+
+    elif subcmd in ["remove", "rm", "delete"]:
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /schedule remove <job_id>\n")
+            return
+        target_id = parts[1]
+        removed = scheduler.remove_job(target_id)
+        if removed:
+            console.print(f"\n[bold green][OK] Job '{target_id}' removed.[/bold green]\n")
+        else:
+            console.print(f"\n[bold red]Job '{target_id}' not found.[/bold red]\n")
+    else:
+        console.print(f"[bold red]Unknown /schedule action '{subcmd}'. Use: list, add, remove[/bold red]")
+
 @commands.register("/exit", "Exits Sarathi CLI.")
 def cmd_exit(engine, args: str, render_header_fn):
     console.print("\n[bold cyan]Goodbye![/bold cyan]")

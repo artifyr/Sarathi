@@ -74,6 +74,10 @@ class ListSkillsInput(BaseModel):
 class ReadSkillInput(BaseModel):
     skill_name: str = Field(description="Name of the skill file.")
 
+class DelegateTaskInput(BaseModel):
+    task: str = Field(validation_alias=AliasChoices("task", "task_description", "prompt", "instructions"), description="The self-contained objective or research task for the subagent to solve.")
+    tools_subset: Optional[str] = Field(default="", validation_alias=AliasChoices("tools_subset", "tools", "allowed_tools"), description="Optional comma-separated list of tool names to grant to the subagent (e.g. 'read_file,run_command,web_search'). If omitted, defaults to standard research & execution tools.")
+
 # Mainframe DASD Calculation Schemas (Retained for backward compatibility)
 class CylToGbInput(BaseModel):
     cylinders: float = Field(description="Number of 3390 DASD cylinders.")
@@ -531,6 +535,62 @@ def browse_page(engine, url: str, max_chars: int = 4000) -> str:
         return f"Error: Connection to '{clean_url}' timed out after 12 seconds."
     except Exception as e:
         return f"Error browsing '{clean_url}': {e}"
+
+
+def delegate_task(engine, task: str, tools_subset: str = "") -> str:
+    """
+    Spawns an isolated subagent with dedicated scratch context to run a self-contained task.
+    Returns only the distilled summary or artifact path back to the parent conversation,
+    preventing context window bloat during deep multi-step research or execution.
+    """
+    clean_task = str(task).strip()
+    if not clean_task:
+        return "Error: Cannot delegate an empty task."
+
+    # Parse allowed tools
+    allowed_tools_list = [t.strip() for t in tools_subset.split(",") if t.strip()] if tools_subset else [
+        "read_file", "list_files", "replace_file_content", "write_file", 
+        "run_command", "web_search", "browse_page", "get_runtime_info"
+    ]
+
+    try:
+        from sarathi_core.engine import SarathiEngine
+
+        # Instantiate isolated child engine with dedicated scratch memory
+        child_engine = SarathiEngine(config_path=engine.config_path if hasattr(engine, "config_path") else "config.yaml")
+        child_engine.initialize()
+
+        # Isolate child state: inherit active model and provider, but fresh scratch history
+        child_engine.active_provider = engine.active_provider
+        child_engine.model_name = engine.model_name
+        child_engine.base_url = engine.base_url
+        child_engine.api_key = engine.api_key
+        child_engine.ctx_size = engine.ctx_size
+        child_engine.working_dir = engine.working_dir
+        child_engine.guardrail.working_dir = engine.guardrail.working_dir
+        child_engine.conversation_history = []  # Completely isolated scratch context
+
+        # Filter registered tools in child to allowed subset
+        filtered_tools = {}
+        for t_name, t_meta in child_engine.tools.items():
+            if t_name in allowed_tools_list and t_name != "delegate_task": # Prevent recursive delegation
+                filtered_tools[t_name] = t_meta
+        child_engine.tools = filtered_tools
+
+        # System directive for subagent to distill and conclude succinctly
+        subagent_directive = (
+            f"You are a specialized Sarathi Subagent delegated to solve an isolated objective.\n"
+            f"Task Objective:\n{clean_task}\n\n"
+            f"Instructions:\n"
+            f"- Use your permitted tools to inspect files, execute commands, or browse the web as needed.\n"
+            f"- When complete, produce a comprehensive yet concise final report summarizing findings, actions taken, and status."
+        )
+
+        child_result = child_engine.run_agent_turn(subagent_directive)
+        return f"[Sarathi Subagent Completed Task]\nObjective: {clean_task}\n\nOutcome Summary:\n{child_result}"
+
+    except Exception as e:
+        return f"Error executing subagent task: {e}"
 
 
 # ==============================================================================

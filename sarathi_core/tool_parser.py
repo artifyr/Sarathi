@@ -83,7 +83,7 @@ def is_potential_tool_call(accumulated_text: str) -> bool:
     if stripped.startswith(chr(123)) or stripped.startswith(chr(96) * 3):
         return True
 
-    tool_markers = ['<|tool', 'tool calls begin', 'tool call begin', 'tool sep', '```json', '"tool":', '"function":', '"name":']
+    tool_markers = ['<tool_call', '<tool', '<|tool', 'tool calls begin', 'tool call begin', 'tool sep', '```json', '"tool":', '"function":', '"name":']
     return any(marker in norm for marker in tool_markers)
 
 def strip_markdown(text: str) -> str:

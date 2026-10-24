@@ -1,7 +1,7 @@
 import re
 from typing import Dict, Any, Optional, List, Set
 
-CORE_ALWAYS_ON = {'read_file', 'write_file', 'replace_file_content', 'run_command', 'list_files', 'get_runtime_info', 'set_cwd', 'web_search', 'browse_page'}
+CORE_ALWAYS_ON = {'read_file', 'write_file', 'replace_file_content', 'run_command', 'list_files', 'get_runtime_info', 'set_cwd', 'web_search', 'browse_page', 'delegate_task'}
 
 # Known profiles for on-demand MCP servers
 MCP_SERVER_PROFILES = {
@@ -16,6 +16,7 @@ MCP_SERVER_PROFILES = {
 }
 
 TOOL_TRIGGERS = {
+    ('subagent', 'delegate', 'sub-agent', 'parallel research', 'isolated task', 'background task', 'spawn agent'): {'delegate_task'},
     ('memory', 'remember', 'recall', 'fact', 'preference', 'note down', 'store fact', 'save fact'): {'update_memory', 'search_memory'},
     ('clear memory', 'reset memory', 'wipe memory', 'delete fact', 'forget', 'erase memory', 'remove fact'): {'clear_memory'},
     ('search past', 'history', 'conversation', 'previous', 'recall past', 'search memory', 'rag', 'knowledge'): {'search_memory'},
