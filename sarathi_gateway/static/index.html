@@ -384,12 +384,6 @@
             padding: 0 24px;
             display: flex;
             gap: 16px;
-            animation: fadeIn 0.2s ease-out;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(4px); }
-            to { opacity: 1; transform: translateY(0); }
         }
 
         .avatar {
@@ -1360,8 +1354,19 @@ How can I help you today?</div>
             }
         }
 
+        let isInitialLoad = true;
+        let reconnectTimeout = null;
+
         function connectWebSocket() {
+            if (reconnectTimeout) {
+                clearTimeout(reconnectTimeout);
+                reconnectTimeout = null;
+            }
             if (ws) {
+                // If already open or connecting, do not create redundant connections
+                if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                    return;
+                }
                 try { ws.close(); } catch (e) {}
             }
             ws = new WebSocket(getWsUrl());
@@ -1371,7 +1376,10 @@ How can I help you today?</div>
                 fetchStatus();
                 fetchMemory();
                 fetchSessions();
-                loadSessionHistory(currentSessionId);
+                if (isInitialLoad) {
+                    isInitialLoad = false;
+                    loadSessionHistory(currentSessionId);
+                }
             };
 
             ws.onmessage = (event) => {
@@ -1447,9 +1455,16 @@ How can I help you today?</div>
             ws.onclose = () => {
                 document.getElementById('header-status').innerText = 'Reconnecting...';
                 setGeneratingState(false);
-                setTimeout(connectWebSocket, 2000);
+                if (!reconnectTimeout) {
+                    reconnectTimeout = setTimeout(() => {
+                        reconnectTimeout = null;
+                        connectWebSocket();
+                    }, 2500);
+                }
             };
         }
+
+        let _lastSessionListSignature = '';
 
         async function fetchSessions() {
             try {
@@ -1459,6 +1474,13 @@ How can I help you today?</div>
                 const container = document.getElementById('session-list-container');
                 document.getElementById('session-count').innerText = list.length;
                 
+                // Diff check: avoid wiping innerHTML if sessions haven't changed
+                const signature = list.map(s => `${s.id}:${s.title}`).join('|') + `|curr:${currentSessionId}`;
+                if (signature === _lastSessionListSignature) {
+                    return;
+                }
+                _lastSessionListSignature = signature;
+
                 if (list.length === 0) {
                     container.innerHTML = '<div style="font-size: 0.75rem; color: var(--text-tertiary); text-align: center; padding: 8px;">No saved chats</div>';
                     return;
@@ -1506,6 +1528,9 @@ How can I help you today?</div>
             localStorage.setItem('sarathi_active_session_id', currentSessionId);
             
             // Reconnect websocket for newly selected session
+            if (ws) {
+                try { ws.close(); } catch (e) {}
+            }
             connectWebSocket();
 
             // Load session history into UI
@@ -1556,13 +1581,22 @@ How can I help you today?</div>
             } catch (e) {}
         }
 
+        let _lastMemorySignature = '';
+
         async function fetchMemory() {
             try {
                 const res = await fetch('/api/memory');
                 const data = await res.json();
                 const container = document.getElementById('memory-container');
-                container.innerHTML = '';
                 const facts = Object.entries(data.system_memory || {});
+                
+                const signature = JSON.stringify(facts);
+                if (signature === _lastMemorySignature) {
+                    return;
+                }
+                _lastMemorySignature = signature;
+
+                container.innerHTML = '';
                 if (facts.length === 0) {
                     container.innerHTML = '<div style="font-size: 0.75rem; color: var(--text-tertiary); text-align: center; padding: 12px;">No learned facts stored.</div>';
                     return;
