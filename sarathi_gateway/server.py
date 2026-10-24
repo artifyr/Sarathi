@@ -10,7 +10,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Any, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, File, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -180,6 +180,41 @@ def http_chat_turn(req: ChatTurnRequest):
     with _engine_lock:
         ans = eng.run_agent_turn(req.query)
     return {"answer": ans}
+
+@app.post("/api/upload")
+async def upload_and_ingest_file(file: UploadFile = File(...)):
+    """
+    Receives file upload from the WebUI (+ attachment button or drag-and-drop),
+    saves it into the working directory uploads folder, and automatically ingests
+    it into the Chroma vector store for RAG if supported.
+    """
+    eng = get_engine()
+    uploads_dir = Path("./sarathi_memory/uploads")
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+
+    # Sanitize filename
+    safe_filename = Path(file.filename or "uploaded_file").name
+    dest_path = uploads_dir / safe_filename
+
+    content = await file.read()
+    with open(dest_path, "wb") as f:
+        f.write(content)
+
+    ingest_result = ""
+    try:
+        if hasattr(eng, "ingestion_engine") and eng.ingestion_engine:
+            res = eng.ingestion_engine.ingest_path(dest_path)
+            ingest_result = str(res)
+    except Exception as e:
+        ingest_result = f"Ingestion notice: {e}"
+
+    return {
+        "status": "ok",
+        "filename": safe_filename,
+        "path": str(dest_path).replace("\\", "/"),
+        "size_bytes": len(content),
+        "ingest_result": ingest_result
+    }
 
 @app.post("/api/hitl/respond")
 def hitl_respond(resp: HITLApprovalResponse):
