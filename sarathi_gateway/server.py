@@ -52,18 +52,22 @@ _sessions: Dict[str, Dict[str, Any]] = {}
 _sessions_dir = Path("./sarathi_memory/sessions")
 _sessions_dir.mkdir(parents=True, exist_ok=True)
 
-def get_session(session_id: str) -> Dict[str, Any]:
+def get_session(session_id: str, is_incognito: bool = False) -> Dict[str, Any]:
     global _sessions
     with _engine_lock:
         if session_id not in _sessions:
             eng = SarathiEngine()
             eng.initialize()
             
-            # Load stored session history if available
+            # Determine incognito status
+            incognito = is_incognito or session_id.startswith("incognito_")
+            eng.incognito_mode = incognito
+
+            # Load stored session history if available (never for incognito)
             hist_file = _sessions_dir / f"{session_id}.json"
             history = []
-            title = "New Chat"
-            if hist_file.exists():
+            title = "Incognito Chat" if incognito else "New Chat"
+            if not incognito and hist_file.exists():
                 try:
                     with open(hist_file, "r", encoding="utf-8") as f:
                         saved = json.load(f)
@@ -79,13 +83,21 @@ def get_session(session_id: str) -> Dict[str, Any]:
                 "engine": eng,
                 "lock": threading.Lock(),
                 "history": history,
+                "is_incognito": incognito,
                 "created_at": datetime.now().isoformat()
             }
+        else:
+            if is_incognito:
+                _sessions[session_id]["is_incognito"] = True
+                _sessions[session_id]["engine"].incognito_mode = True
         return _sessions[session_id]
 
 def save_session_to_disk(session_id: str):
     sess = _sessions.get(session_id)
     if not sess:
+        return
+    # Never write incognito or temporary sessions to disk
+    if sess.get("is_incognito") or session_id.startswith("incognito_"):
         return
     hist_file = _sessions_dir / f"{session_id}.json"
     data = {
@@ -102,9 +114,11 @@ def save_session_to_disk(session_id: str):
 
 @app.get("/api/sessions")
 def list_sessions():
-    """Lists saved session summaries for the WebUI conversation drawer."""
+    """Lists saved session summaries for the WebUI conversation drawer (excludes incognito sessions)."""
     sessions_list = []
     for f in _sessions_dir.glob("*.json"):
+        if f.stem.startswith("incognito_"):
+            continue
         try:
             with open(f, "r", encoding="utf-8") as fp:
                 d = json.load(fp)
@@ -115,8 +129,10 @@ def list_sessions():
                 })
         except Exception:
             pass
-    # Also include in-memory sessions not yet persisted
+    # Also include in-memory sessions not yet persisted (excluding incognito)
     for s_id, s_data in _sessions.items():
+        if s_data.get("is_incognito") or s_id.startswith("incognito_"):
+            continue
         if not any(item["id"] == s_id for item in sessions_list):
             sessions_list.append({
                 "id": s_id,
@@ -136,10 +152,15 @@ def get_session_detail(session_id: str):
         "history": sess.get("history", [])
     }
 
-@app.delete("/api/sessions/{session_id}")
+@app.api_route("/api/sessions/{session_id}", methods=["DELETE", "POST"])
 def delete_session(session_id: str):
     with _engine_lock:
-        _sessions.pop(session_id, None)
+        sess = _sessions.pop(session_id, None)
+        if sess and "engine" in sess:
+            try:
+                sess["engine"].clear_session()
+            except Exception:
+                pass
     hist_file = _sessions_dir / f"{session_id}.json"
     if hist_file.exists():
         try:
@@ -243,8 +264,9 @@ async def websocket_agent_endpoint(websocket: WebSocket):
     await websocket.accept()
     query_params = dict(websocket.query_params)
     session_id = query_params.get("session_id", "default_session")
+    is_incognito = query_params.get("incognito", "false").lower() in ["1", "true", "yes"]
 
-    session = get_session(session_id)
+    session = get_session(session_id, is_incognito=is_incognito)
     eng: SarathiEngine = session["engine"]
     sess_lock: threading.Lock = session["lock"]
     loop = asyncio.get_running_loop()
@@ -330,10 +352,16 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                         with sess_lock:
                             try:
                                 cmd_res = commands.execute_capture(query_text, eng)
-                                msg_queue.put({"type": "command_result", "payload": {"command": query_text, "result": cmd_res}})
+                                msg_queue.put({"type": "command_result", "payload": {
+                                    "command": query_text,
+                                    "result": cmd_res,
+                                    "is_incognito": eng.incognito_mode
+                                }})
                                 if query_text.strip().lower() in ["/clear", "/new"]:
                                     session["history"] = []
                                     save_session_to_disk(session_id)
+                                elif query_text.strip().lower().startswith("/incognito") or query_text.strip().lower().startswith("/temp"):
+                                    session["is_incognito"] = eng.incognito_mode
                             except Exception as e:
                                 msg_queue.put({"type": "error", "payload": {"error": f"Command error: {e}"}})
 
@@ -362,7 +390,12 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                             session["history"].append({"role": "assistant", "content": sanitized_answer})
                             save_session_to_disk(session_id)
 
-                            msg_queue.put({"type": "final_answer", "payload": {"answer": sanitized_answer, "session_id": session_id, "title": session["title"]}})
+                            msg_queue.put({"type": "final_answer", "payload": {
+                                "answer": sanitized_answer,
+                                "session_id": session_id,
+                                "title": session["title"],
+                                "is_incognito": session.get("is_incognito", False)
+                            }})
                         except Exception as e:
                             msg_queue.put({"type": "error", "payload": {"error": str(e)}})
                         finally:
@@ -379,6 +412,11 @@ async def websocket_agent_endpoint(websocket: WebSocket):
         pass
     finally:
         sender_coro.cancel()
+        # If this was an incognito session, purge all in-memory history when disconnected
+        if session.get("is_incognito") or session_id.startswith("incognito_"):
+            with _engine_lock:
+                eng.clear_session()
+                _sessions.pop(session_id, None)
 
 # Embedded Web UI Route for instant zero-dependency glassmorphic dashboard
 @app.get("/", response_class=HTMLResponse)

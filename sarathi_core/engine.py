@@ -94,6 +94,7 @@ class SarathiEngine:
         self.session_approved_tools = set()
         self.session_approved_commands = set()
         self.cancellation_event = None
+        self.incognito_mode = False
 
         os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
         os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
@@ -505,6 +506,8 @@ class SarathiEngine:
         self.conversation_history.clear()
 
     def _auto_learn_check(self, user_query: str):
+        if getattr(self, "incognito_mode", False):
+            return
         trigger_words = ["remember", "always", "don't", "never", "prefer", "correction", "note that", "from now on"]
         if any(word in user_query.lower() for word in trigger_words):
             timestamp = time.strftime("%Y-%m-%d %H:%M")
@@ -731,8 +734,8 @@ class SarathiEngine:
         else:
             self.conversation_history[0] = {"role": "system", "content": system_prompt}
 
-        # Index user query in FTS5
-        if hasattr(self, "memory_search"):
+        # Index user query in FTS5 (skipped in incognito mode)
+        if hasattr(self, "memory_search") and not getattr(self, "incognito_mode", False):
             self.memory_search.index_interaction("user", user_query)
 
         # If image attachments are present, format user turn as multimodal content list
@@ -908,7 +911,7 @@ class SarathiEngine:
                 console.print(f"\n[bold bright_blue]Sarathi[/bold bright_blue] > {sanitized_final}\n")
 
                 self.conversation_history.append({"role": "assistant", "content": sanitized_final})
-                if hasattr(self, "memory_search"):
+                if hasattr(self, "memory_search") and not getattr(self, "incognito_mode", False):
                     self.memory_search.index_interaction("assistant", sanitized_final)
                 return sanitized_final
 

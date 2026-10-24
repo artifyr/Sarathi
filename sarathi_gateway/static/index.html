@@ -367,6 +367,65 @@
             border-radius: var(--radius-full);
         }
 
+        /* Incognito / Temporary Chat Header Pill Button */
+        .incognito-header-btn {
+            background: #282828;
+            color: #d1d5db;
+            border: 1px solid #3c3c3c;
+            border-radius: var(--radius-full);
+            padding: 6px 14px;
+            font-size: 0.82rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 7px;
+            cursor: pointer;
+            transition: var(--transition);
+            user-select: none;
+        }
+
+        .incognito-header-btn:hover {
+            background: #333333;
+            color: #ffffff;
+            border-color: #555555;
+            box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        }
+
+        .incognito-header-btn.active {
+            background: rgba(245, 158, 11, 0.16);
+            border-color: #f59e0b;
+            color: #fbbf24;
+            font-weight: 600;
+        }
+
+        .incognito-header-btn.active:hover {
+            background: rgba(245, 158, 11, 0.25);
+            border-color: #fbbf24;
+        }
+
+        .incognito-banner {
+            background: rgba(245, 158, 11, 0.08);
+            border: 1px dashed rgba(245, 158, 11, 0.3);
+            border-radius: var(--radius-md);
+            padding: 10px 16px;
+            margin: 0 24px 14px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.8rem;
+            color: #fbbf24;
+        }
+
+        .incognito-banner a, .incognito-banner button {
+            background: transparent;
+            border: none;
+            color: #ffffff;
+            cursor: pointer;
+            font-size: 0.75rem;
+            text-decoration: underline;
+            padding: 2px 6px;
+        }
+
         /* Messages Area */
         .messages-scroll {
             flex: 1;
@@ -1152,9 +1211,22 @@
 
             <div class="header-badges">
                 <div class="status-badge" id="header-guardrail">Tirith: Moderate</div>
-                <div class="status-badge" id="header-status">Connected</div>
+                <button class="incognito-header-btn" id="incognito-btn" onclick="toggleIncognitoMode()" title="Toggle Incognito / Temporary Chat (no memory saved, no history recorded)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M21 12a9 9 0 1 1-6.219-8.56"></path>
+                    </svg>
+                    <span>Temporary chat</span>
+                </button>
             </div>
         </header>
+
+        <!-- Incognito Active Notice Banner (shown only when temporary chat is active) -->
+        <div id="incognito-banner" class="incognito-banner" style="display: none;">
+            <div>
+                <strong>🕶️ Incognito Chat Active:</strong> Memory learning paused. No history will be saved or listed.
+            </div>
+            <button onclick="toggleIncognitoMode(false)" title="Exit incognito mode and return to normal chat">Exit Incognito</button>
+        </div>
 
         <!-- Message History Feed -->
         <div class="messages-scroll" id="messages">
@@ -1222,9 +1294,13 @@ How can I help you today?</div>
     <script>
         const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         
-        // Active Session State
-        let currentSessionId = localStorage.getItem('sarathi_active_session_id') || `sess_${Date.now()}`;
-        localStorage.setItem('sarathi_active_session_id', currentSessionId);
+        let isIncognitoMode = localStorage.getItem('sarathi_is_incognito') === 'true';
+        let currentSessionId = isIncognitoMode 
+            ? `incognito_${Date.now()}` 
+            : (localStorage.getItem('sarathi_active_session_id') || `sess_${Date.now()}`);
+        if (!isIncognitoMode) {
+            localStorage.setItem('sarathi_active_session_id', currentSessionId);
+        }
 
         let ws = null;
         let isGenerating = false;
@@ -1233,7 +1309,7 @@ How can I help you today?</div>
         let lastUserQuery = '';
 
         function getWsUrl() {
-            return `${wsProtocol}//${window.location.host}/ws/agent?session_id=${encodeURIComponent(currentSessionId)}`;
+            return `${wsProtocol}//${window.location.host}/ws/agent?session_id=${encodeURIComponent(currentSessionId)}&incognito=${isIncognitoMode ? '1' : '0'}`;
         }
 
         // Configure marked.js options safely
@@ -1372,7 +1448,7 @@ How can I help you today?</div>
             ws = new WebSocket(getWsUrl());
 
             ws.onopen = () => {
-                document.getElementById('header-status').innerText = 'Online';
+                updateIncognitoUI();
                 fetchStatus();
                 fetchMemory();
                 fetchSessions();
@@ -1434,6 +1510,14 @@ How can I help you today?</div>
                                 </div>
                             </div>
                         `;
+                    } else if (cmdText.startsWith('/incognito') || cmdText.startsWith('/temp')) {
+                        if (typeof data.payload.is_incognito === 'boolean' && data.payload.is_incognito !== isIncognitoMode) {
+                            isIncognitoMode = data.payload.is_incognito;
+                            localStorage.setItem('sarathi_is_incognito', isIncognitoMode ? 'true' : 'false');
+                            updateIncognitoUI();
+                        }
+                        const body = appendAssistantRow(data.payload.result);
+                        attachActionButtons(body.closest('.message-content-wrapper'));
                     } else {
                         const body = appendAssistantRow(data.payload.result);
                         attachActionButtons(body.closest('.message-content-wrapper'));
@@ -1453,7 +1537,6 @@ How can I help you today?</div>
             };
 
             ws.onclose = () => {
-                document.getElementById('header-status').innerText = 'Reconnecting...';
                 setGeneratingState(false);
                 if (!reconnectTimeout) {
                     reconnectTimeout = setTimeout(() => {
@@ -1500,7 +1583,66 @@ How can I help you today?</div>
             } catch (e) {}
         }
 
+        function updateIncognitoUI() {
+            const btn = document.getElementById('incognito-btn');
+            const banner = document.getElementById('incognito-banner');
+            if (isIncognitoMode) {
+                if (btn) btn.classList.add('active');
+                if (banner) banner.style.display = 'flex';
+            } else {
+                if (btn) btn.classList.remove('active');
+                if (banner) banner.style.display = 'none';
+            }
+        }
+
+        async function toggleIncognitoMode(forceState = null) {
+            const desired = (forceState !== null) ? Boolean(forceState) : !isIncognitoMode;
+            if (desired === isIncognitoMode) return;
+
+            // If currently in incognito mode and switching away, delete the ephemeral session
+            if (isIncognitoMode && currentSessionId) {
+                try {
+                    await fetch(`/api/sessions/${encodeURIComponent(currentSessionId)}`, { method: 'DELETE' });
+                } catch (e) {}
+            }
+
+            isIncognitoMode = desired;
+            localStorage.setItem('sarathi_is_incognito', isIncognitoMode ? 'true' : 'false');
+            updateIncognitoUI();
+
+            if (isIncognitoMode) {
+                currentSessionId = `incognito_${Date.now()}`;
+                const container = document.getElementById('messages');
+                container.innerHTML = `
+                    <div class="message-row">
+                        <div class="avatar avatar-sarathi">रथ</div>
+                        <div class="message-content-wrapper">
+                            <div class="message-body">🕶️ <strong>Incognito / Temporary Chat Mode is now active.</strong><br><br>
+• Memory learning is paused and no facts will be recorded.<br>
+• Chat history will not be listed in the sidebar or saved to disk.<br>
+• Once this tab or chat is closed, all traces are permanently discarded.</div>
+                        </div>
+                    </div>
+                `;
+                currentAssistantBody = null;
+                currentAssistantRaw = '';
+                setGeneratingState(false);
+                if (ws) {
+                    try { ws.close(); } catch (e) {}
+                }
+                connectWebSocket();
+                fetchSessions();
+                showToast("🕶️ Incognito Chat Started");
+            } else {
+                startNewChat();
+                showToast("Returned to standard chat session");
+            }
+        }
+
         async function loadSessionHistory(sessId) {
+            if (isIncognitoMode || String(sessId).startsWith('incognito_')) {
+                return;
+            }
             try {
                 const res = await fetch(`/api/sessions/${sessId}`);
                 if (!res.ok) return;
@@ -1524,6 +1666,17 @@ How can I help you today?</div>
 
         async function switchSession(newSessionId) {
             if (newSessionId === currentSessionId) return;
+            
+            // If leaving an incognito session, delete it
+            if (isIncognitoMode) {
+                try {
+                    await fetch(`/api/sessions/${encodeURIComponent(currentSessionId)}`, { method: 'DELETE' });
+                } catch (e) {}
+                isIncognitoMode = false;
+                localStorage.setItem('sarathi_is_incognito', 'false');
+                updateIncognitoUI();
+            }
+
             currentSessionId = newSessionId;
             localStorage.setItem('sarathi_active_session_id', currentSessionId);
             
@@ -1551,6 +1704,10 @@ How can I help you today?</div>
         }
 
         function startNewChat() {
+            if (isIncognitoMode) {
+                toggleIncognitoMode(false);
+                return;
+            }
             currentSessionId = `sess_${Date.now()}`;
             localStorage.setItem('sarathi_active_session_id', currentSessionId);
             const container = document.getElementById('messages');
@@ -1565,6 +1722,9 @@ How can I help you today?</div>
             currentAssistantBody = null;
             currentAssistantRaw = '';
             setGeneratingState(false);
+            if (ws) {
+                try { ws.close(); } catch (e) {}
+            }
             connectWebSocket();
             fetchSessions();
         }
@@ -1800,6 +1960,8 @@ How can I help you today?</div>
             { cmd: "/security", desc: "Configure security guardrail mode (strict, moderate, yolo)", icon: "🛡️" },
             { cmd: "/cwd", desc: "Set current working directory & update guardrail boundary", icon: "📁" },
             { cmd: "/compress", desc: "Compress conversation history using TinyJuice context shrinker", icon: "🗜️" },
+            { cmd: "/incognito", desc: "Toggle temporary chat mode (no memory, no history recorded)", icon: "🕶️" },
+            { cmd: "/temp", desc: "Alias for /incognito", icon: "⏱️" },
             { cmd: "/clear", desc: "Clear chat history and reset context window", icon: "🧹" },
             { cmd: "/new", desc: "Alias for /clear to start a fresh turn", icon: "✨" },
             { cmd: "/schedule", desc: "Manage background cron jobs: /schedule [list|add|remove]", icon: "⏰" },
@@ -2043,7 +2205,17 @@ How can I help you today?</div>
             pane.scrollTop = pane.scrollHeight;
         }
 
-        window.onload = connectWebSocket;
+        // Clean up temporary session immediately if tab is closed or navigated away
+        window.addEventListener('beforeunload', () => {
+            if (isIncognitoMode && currentSessionId) {
+                navigator.sendBeacon(`/api/sessions/${encodeURIComponent(currentSessionId)}`, new Blob([], { type: 'text/plain' }));
+            }
+        });
+
+        window.onload = () => {
+            updateIncognitoUI();
+            connectWebSocket();
+        };
     </script>
 </body>
 </html>

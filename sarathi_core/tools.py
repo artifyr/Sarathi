@@ -104,6 +104,8 @@ def _create_backup(engine, target_path) -> str:
     return "No existing file to back up."
 
 def update_memory(engine, key: str = "", value: str = "") -> str:
+    if getattr(engine, "incognito_mode", False):
+        return "[Incognito Mode] Memory saving is disabled. No facts are recorded during this session."
     clean_key = str(key).strip()
     clean_val = str(value).strip()
     if not clean_key and not clean_val:

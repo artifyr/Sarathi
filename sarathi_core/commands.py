@@ -348,6 +348,40 @@ def cmd_compress(engine, args: str, render_header_fn):
     else:
         console.print(f"\n[bold yellow]{result.get('message', 'No compression needed.')}[/bold yellow]\n")
 
+@commands.register("/incognito", "Toggles incognito / temporary chat mode: no memory saved, no history recorded: /incognito [on|off]")
+@commands.register("/temp", "Alias for /incognito.")
+def cmd_incognito(engine, args: str, render_header_fn):
+    arg = args.strip().lower()
+    curr = getattr(engine, "incognito_mode", False)
+    if arg in ["on", "enable", "start", "1", "true"]:
+        new_val = True
+    elif arg in ["off", "disable", "stop", "0", "false"]:
+        new_val = False
+    else:
+        new_val = not curr
+
+    engine.incognito_mode = new_val
+    if new_val:
+        # Clear current session history to keep it fresh and ephemeral
+        engine.clear_session()
+        os.system("cls" if os.name == "nt" else "clear")
+        render_header_fn(engine)
+        console.print(Panel(
+            "[bold white]🕶️ Incognito / Temporary Chat Mode ACTIVE[/bold white]\n\n"
+            "- No conversation history will be recorded or persisted.\n"
+            "- Auto-memory learning is completely paused.\n"
+            "- FTS5 database search indexing is suspended.\n"
+            "- Once this session ends or /incognito is toggled off, chat history is discarded.",
+            title="[bold yellow][Incognito Mode][/bold yellow]",
+            border_style="yellow",
+            expand=False
+        ))
+    else:
+        engine.clear_session()
+        os.system("cls" if os.name == "nt" else "clear")
+        render_header_fn(engine)
+        console.print("\n[bold cyan]🕶️ Incognito mode deactivated. Normal session persistence and memory indexing restored.[/bold cyan]\n")
+
 @commands.register("/clear", "Clears chat history and resets context window.")
 @commands.register("/new", "Alias for /clear.")
 def cmd_clear(engine, args: str, render_header_fn):

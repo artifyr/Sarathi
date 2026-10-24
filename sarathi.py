@@ -120,10 +120,11 @@ def main():
             ctx_status = get_dynamic_context_bar(engine)
             uptime_sec = int(time.time() - engine.start_time) if hasattr(engine, 'start_time') else 0
             model_display = engine.get_active_model_display()
+            incognito_badge = " │ [bold yellow]🕶️ INCOGNITO[/bold yellow]" if getattr(engine, "incognito_mode", False) else ""
             
             console.print(
                 f"[cyan]>[/cyan] [bold cyan]{model_display}[/bold cyan] │ "
-                f"[dim]{ctx_status} │ {uptime_sec}s uptime[/dim]"
+                f"[dim]{ctx_status} │ {uptime_sec}s uptime[/dim]{incognito_badge}"
             )
             
             user_input = session.prompt("> ").strip()
@@ -135,6 +136,9 @@ def main():
 
             # Direct exit shortcut
             if cmd_lower in ["/exit", "/quit"]:
+                if getattr(engine, "incognito_mode", False):
+                    engine.clear_session()
+                    console.print("\n[yellow]🕶️ Incognito session discarded. No trace recorded.[/yellow]")
                 console.print("\n[cyan]Shutting down Sarathi session. Goodbye, Administrator.[/cyan]\n")
                 break
 
