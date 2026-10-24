@@ -328,7 +328,9 @@ async def websocket_agent_endpoint(websocket: WebSocket):
 
                 await loop.run_in_executor(None, run_turn_in_thread)
 
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except Exception as e:
         pass
     finally:
         sender_coro.cancel()
