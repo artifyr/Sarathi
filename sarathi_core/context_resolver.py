@@ -38,16 +38,20 @@ def load_project_context(working_dir: Path, memory_dir: Path) -> str:
     return "\n\n".join(collected)
 
 
-def resolve_inline_context_references(user_query: str, working_dir: Path, guardrail) -> Tuple[str, List[str]]:
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+
+def resolve_inline_context_references(user_query: str, working_dir: Path, guardrail) -> Tuple[str, List[str], List[Path]]:
     """
     Parses and expands inline context references:
     - @file:<path> or @<file_path> (if file exists)
     - @folder:<path>
     - @diff (git diff in working directory)
-    Returns: (expanded_prompt_or_attachment_text, list_of_attached_sources)
+    - Attached File: <path> (from WebUI upload)
+    Returns: (expanded_prompt_or_attachment_text, list_of_attached_sources, list_of_image_paths)
     """
     attached_sections = []
     attached_sources = []
+    image_paths: List[Path] = []
 
     # 1. Handle @diff
     if "@diff" in user_query:
@@ -91,25 +95,51 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
 
     from sarathi_core.tinyjuice import tiny_juice
 
-    # 3. Handle explicit @file:<path>
+    # 3. Handle explicit [Attached File: <path>] from WebUI upload
+    attached_file_pattern = r"\[Attached File:\s*([^\]]+)\]"
+    for match in re.finditer(attached_file_pattern, user_query):
+        raw_path = match.group(1).strip("\"' \t")
+        try:
+            valid_path = guardrail.validate_path(raw_path)
+            if valid_path.is_file():
+                if valid_path.suffix.lower() in IMAGE_EXTENSIONS:
+                    if valid_path not in image_paths:
+                        image_paths.append(valid_path)
+                    attached_sources.append(f"[Image: {valid_path.name}]")
+                else:
+                    content = valid_path.read_text(encoding="utf-8", errors="ignore")
+                    comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
+                    snippet = comp["compressed_text"][:10000]
+                    if len(comp["compressed_text"]) > 10000:
+                        snippet += "\n...[truncated remainder of file]..."
+                    attached_sections.append(f"### [ATTACHED FILE: {valid_path.name}]\n```\n{snippet}\n```")
+                    attached_sources.append(f"[File: {valid_path.name}]")
+        except Exception:
+            pass
+
+    # 4. Handle explicit @file:<path>
     file_prefix_pattern = r"@file:([^\s]+)"
     for match in re.finditer(file_prefix_pattern, user_query):
         raw_path = match.group(1).strip("\"'")
         try:
             valid_path = guardrail.validate_path(raw_path)
             if valid_path.is_file():
-                content = valid_path.read_text(encoding="utf-8", errors="ignore")
-                # Compress with TinyJuice (collapse excess whitespace and truncate huge outputs)
-                comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
-                snippet = comp["compressed_text"][:10000]
-                if len(comp["compressed_text"]) > 10000:
-                    snippet += "\n...[truncated remainder of file]..."
-                attached_sections.append(f"### [ATTACHED FILE: {valid_path.name}]\n```\n{snippet}\n```")
-                attached_sources.append(f"@file:{raw_path}")
+                if valid_path.suffix.lower() in IMAGE_EXTENSIONS:
+                    if valid_path not in image_paths:
+                        image_paths.append(valid_path)
+                    attached_sources.append(f"@file:{raw_path}")
+                else:
+                    content = valid_path.read_text(encoding="utf-8", errors="ignore")
+                    comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
+                    snippet = comp["compressed_text"][:10000]
+                    if len(comp["compressed_text"]) > 10000:
+                        snippet += "\n...[truncated remainder of file]..."
+                    attached_sections.append(f"### [ATTACHED FILE: {valid_path.name}]\n```\n{snippet}\n```")
+                    attached_sources.append(f"@file:{raw_path}")
         except Exception:
             pass
 
-    # 4. Handle general @path directives (e.g. @config.yaml, @sarathi.py)
+    # 5. Handle general @path directives (e.g. @config.yaml, @screenshot.png)
     general_pattern = r"@([a-zA-Z0-9_\-\.\/\\]+)"
     for match in re.finditer(general_pattern, user_query):
         token = match.group(1)
@@ -118,13 +148,18 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
         try:
             candidate = guardrail.validate_path(token)
             if candidate.is_file() and f"@file:{token}" not in attached_sources and f"@{token}" not in attached_sources:
-                content = candidate.read_text(encoding="utf-8", errors="ignore")
-                comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
-                snippet = comp["compressed_text"][:10000]
-                if len(comp["compressed_text"]) > 10000:
-                    snippet += "\n...[truncated remainder of file]..."
-                attached_sections.append(f"### [ATTACHED FILE: {candidate.name}]\n```\n{snippet}\n```")
-                attached_sources.append(f"@{token}")
+                if candidate.suffix.lower() in IMAGE_EXTENSIONS:
+                    if candidate not in image_paths:
+                        image_paths.append(candidate)
+                    attached_sources.append(f"@{token}")
+                else:
+                    content = candidate.read_text(encoding="utf-8", errors="ignore")
+                    comp = tiny_juice.compress(content, collapse_whitespace=True, max_tool_lines=50)
+                    snippet = comp["compressed_text"][:10000]
+                    if len(comp["compressed_text"]) > 10000:
+                        snippet += "\n...[truncated remainder of file]..."
+                    attached_sections.append(f"### [ATTACHED FILE: {candidate.name}]\n```\n{snippet}\n```")
+                    attached_sources.append(f"@{token}")
             elif candidate.is_dir() and f"@folder:{token}" not in attached_sources:
                 entries = [e.name for e in candidate.iterdir() if e.name not in [".git", ".venv", "__pycache__"]]
                 attached_sections.append(f"### [ATTACHED FOLDER LISTING: {candidate.name}]\n```\n" + "\n".join(entries[:50]) + "\n```")
@@ -132,8 +167,8 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
         except Exception:
             pass
 
+    expanded_query = user_query
     if attached_sections:
         expanded_query = user_query + "\n\n" + "\n\n".join(attached_sections)
-        return expanded_query, attached_sources
 
-    return user_query, []
+    return expanded_query, attached_sources, image_paths

@@ -188,6 +188,21 @@ class TinyJuiceCompressor:
                 compressed_msgs.append(msg)
                 continue
 
+            # Multimodal content list: e.g. [{"type": "text", "text": "..."}, {"type": "image_url", ...}]
+            if isinstance(content, list):
+                compressed_parts = []
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        txt = part.get("text", "")
+                        clean_txt = self.collapse_whitespace(txt)
+                        clean_txt = self.redact_secrets(clean_txt)
+                        compressed_parts.append({**part, "text": clean_txt})
+                    else:
+                        compressed_parts.append(part)
+                compressed_msgs.append({"role": role, "content": compressed_parts})
+                continue
+
+            # String content:
             # System prompt: collapse excess whitespace, redact exposed secrets
             if role == "system":
                 clean_content = self.collapse_whitespace(content)

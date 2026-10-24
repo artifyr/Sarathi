@@ -706,8 +706,8 @@ class SarathiEngine:
     def run_agent_turn(self, user_query: str, max_iterations: int = 8) -> str:
         self._auto_learn_check(user_query)
 
-        # 1. Resolve inline @-references (@file, @folder, @diff)
-        resolved_query, attached_sources = resolve_inline_context_references(
+        # 1. Resolve inline @-references (@file, @folder, @diff, and [Attached File: ...])
+        resolved_query, attached_sources, image_paths = resolve_inline_context_references(
             user_query,
             self.guardrail.working_dir,
             self.guardrail
@@ -735,10 +735,42 @@ class SarathiEngine:
         if hasattr(self, "memory_search"):
             self.memory_search.index_interaction("user", user_query)
 
-        self.conversation_history.append({"role": "user", "content": resolved_query})
+        # If image attachments are present, format user turn as multimodal content list
+        if image_paths:
+            import base64
+            multimodal_content = [{"type": "text", "text": resolved_query}]
+            for img_path in image_paths:
+                try:
+                    img_bytes = img_path.read_bytes()
+                    img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+                    ext = img_path.suffix.lower().replace(".", "")
+                    mime_type = f"image/{ext}" if ext in ["png", "jpeg", "webp", "gif", "bmp"] else "image/png"
+                    if ext == "jpg":
+                        mime_type = "image/jpeg"
+                    multimodal_content.append({
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{mime_type};base64,{img_b64}"
+                        }
+                    })
+                except Exception as img_err:
+                    console.print(f"[bold yellow][Notice] Could not encode image {img_path.name}: {img_err}[/bold yellow]")
+            self.conversation_history.append({"role": "user", "content": multimodal_content})
+        else:
+            self.conversation_history.append({"role": "user", "content": resolved_query})
 
         # Check context threshold warning
-        total_chars = sum(len(m.get("content", "")) for m in self.conversation_history)
+        total_chars = 0
+        for m in self.conversation_history:
+            c = m.get("content", "")
+            if isinstance(c, str):
+                total_chars += len(c)
+            elif isinstance(c, list):
+                for part in c:
+                    if isinstance(part, dict) and part.get("type") == "text":
+                        total_chars += len(part.get("text", ""))
+                    elif isinstance(part, dict) and part.get("type") == "image_url":
+                        total_chars += 4000  # Estimate vision tokens as ~1000 tokens
         estimated_tokens = total_chars // 4
         threshold_tokens = int((self.ctx_size or 16384) * self.config.get("server", {}).get("compaction_threshold", 0.75))
         if estimated_tokens > threshold_tokens:

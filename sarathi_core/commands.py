@@ -86,6 +86,12 @@ class CommandRegistry:
         console.print(f"\n[bold cyan][Ingest] File/Folder Drag-and-Drop Detected:[/] {path_str}")
         try:
             valid_path = engine.guardrail.validate_path(path_str)
+            image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+            if valid_path.is_file() and valid_path.suffix.lower() in image_exts:
+                console.print(f"[bold green]Image detected:[/] {valid_path.name}")
+                console.print(f"[dim cyan]To analyze this image with Sarathi's vision model, include '@{valid_path.name}' or '@file:{valid_path}' in your message.[/dim cyan]\n")
+                return
+
             with console.status("[bold yellow]Ingesting document into vector store via LangChain...[/bold yellow]", spinner="dots"):
                 res = engine.ingestion_engine.ingest_path(valid_path)
             console.print(f"[bold green]{res}[/bold green]\n")

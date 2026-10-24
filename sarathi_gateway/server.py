@@ -200,19 +200,27 @@ async def upload_and_ingest_file(file: UploadFile = File(...)):
     with open(dest_path, "wb") as f:
         f.write(content)
 
+    # Image files are preserved for direct LLM multimodal vision, not split by Chroma text loader
+    image_exts = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+    is_image = dest_path.suffix.lower() in image_exts
     ingest_result = ""
-    try:
-        if hasattr(eng, "ingestion_engine") and eng.ingestion_engine:
-            res = eng.ingestion_engine.ingest_path(dest_path)
-            ingest_result = str(res)
-    except Exception as e:
-        ingest_result = f"Ingestion notice: {e}"
+
+    if is_image:
+        ingest_result = "Image ready for multimodal vision analysis"
+    else:
+        try:
+            if hasattr(eng, "ingestion_engine") and eng.ingestion_engine:
+                res = eng.ingestion_engine.ingest_path(dest_path)
+                ingest_result = str(res)
+        except Exception as e:
+            ingest_result = f"Ingestion notice: {e}"
 
     return {
         "status": "ok",
         "filename": safe_filename,
         "path": str(dest_path).replace("\\", "/"),
         "size_bytes": len(content),
+        "is_image": is_image,
         "ingest_result": ingest_result
     }
 
