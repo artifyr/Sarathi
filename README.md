@@ -13,7 +13,10 @@
 
 **Sarathi (सारथी)** is an autonomous terminal-based technical systems co-pilot, engineer, and command-line companion. Built for developers and systems operators, Sarathi seamlessly bridges local small language models (via `llama-server` or `ollama`) with free AI APIs curated from FreeLLM.net / NVIDIA NIM, and high-capability cloud providers (OpenRouter, Groq, Google Gemini, xAI Grok, OpenAI), dynamic Model Context Protocol (MCP) servers, persistent full-text memory (SQLite FTS5), and live RAG vector search.
 
----
+<p align="center">
+  <img src="assets/Sarathi.png" alt="Sarathi" width="700" />
+</p>
+
 
 ## Key Capabilities
 

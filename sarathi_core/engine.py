@@ -47,22 +47,25 @@ class SarathiEngine:
         self.start_time = time.time()
         
         server_cfg = self.config.get("server", {})
-        self.base_url = server_cfg.get("base_url", "http://127.0.0.1:8080/v1")
-        self.model_name = server_cfg.get("model_name", "default")
-        self.ctx_size = server_cfg.get("ctx_size", 16384)
         self.active_provider = server_cfg.get("active_provider", "local")
+        prov_cfg = self.config.get("providers", {}).get(self.active_provider, {})
+
+        # Prefer active provider base_url if set, otherwise server_cfg base_url
+        self.base_url = prov_cfg.get("base_url") or server_cfg.get("base_url", "http://127.0.0.1:8082/v1")
+        self.model_name = server_cfg.get("model_name") or prov_cfg.get("model_name", "default")
+        self.ctx_size = server_cfg.get("ctx_size") or prov_cfg.get("ctx_size", 16384)
 
         raw_key = server_cfg.get("api_key")
         if not raw_key or raw_key == "not-needed":
-            prov_cfg = self.config.get("providers", {}).get(self.active_provider, {})
             raw_key = prov_cfg.get("api_key", "not-needed")
         self.api_key = self._resolve_api_key(raw_key)
         
         self.cpu_threads = psutil.cpu_count(logical=False) or 4
         
-        working_dir = self.config["paths"]["working_dir"]
+        paths_cfg = self.config.get("paths", {})
+        working_dir = paths_cfg.get("working_dir", ".")
         self.working_dir = working_dir
-        memory_dir = self.config["paths"]["memory_dir"]
+        memory_dir = paths_cfg.get("memory_dir", "./sarathi_memory")
         
         # Dynamically include configured MCP server paths in guardrail allowed dirs
         allowed_dirs = [memory_dir]
@@ -297,7 +300,7 @@ class SarathiEngine:
         self.register_tool("get_runtime_info", "Reads system date, time, and telemetry.", RuntimeInfoInput, lambda **kw: get_runtime_info(self, **kw))
         self.register_tool("web_search", "Executes web search via Firecrawl API with zero-config DuckDuckGo fallback.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
         self.register_tool("browse_page", "Fetches an HTTP/HTTPS URL, strips noise/ads, and extracts clean markdown/text content.", BrowsePageInput, lambda **kw: browse_page(self, **kw))
-        self.register_tool("delegate_task", "Delegates an isolated objective or research sub-task to a background subagent.", DelegateTaskInput, lambda **kw: delegate_task(self, **kw))
+        self.register_tool("delegate_task", "Delegates an isolated objective or research sub-task to a background subagent (optionally using a dedicated subagent model or provider).", DelegateTaskInput, lambda **kw: delegate_task(self, **kw))
         self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
         self.register_tool("read_skill", "Reads a specific markdown skill workflow on demand.", ReadSkillInput, lambda **kw: read_skill(self, **kw))
 
@@ -553,6 +556,9 @@ class SarathiEngine:
             f"Active Working Directory: {cwd_str}\n"
             f"Active Learned Memory:\n{mem_str}\n\n"
         )
+        custom_sys = self.config.get("generation", {}).get("system_prompt", "").strip()
+        if custom_sys:
+            system_prompt += f"--- USER CUSTOM SYSTEM MESSAGE ---\n{custom_sys}\n\n"
         if project_context:
             system_prompt += f"--- AUTO-LOADED PROJECT & CURATED CONTEXT ---\n{project_context}\n\n"
 
@@ -785,14 +791,31 @@ class SarathiEngine:
                 from sarathi_core.tinyjuice import tiny_juice
                 optimized_messages = tiny_juice.compress_messages(self.conversation_history)
 
+                gen_cfg = self.config.get("generation", {})
+                gen_kwargs = {
+                    "model": self.model_name,
+                    "messages": optimized_messages,
+                    "temperature": float(gen_cfg.get("temperature", 0.6)),
+                    "max_tokens": int(gen_cfg.get("max_tokens", 2048)),
+                    "stream": True
+                }
+                if "top_p" in gen_cfg and gen_cfg["top_p"] is not None:
+                    gen_kwargs["top_p"] = float(gen_cfg["top_p"])
+                # Extra parameters supported by llama-server and OpenAI-compatible gateways
+                extra_body = {}
+                if "top_k" in gen_cfg and gen_cfg["top_k"] is not None:
+                    extra_body["top_k"] = int(gen_cfg["top_k"])
+                if "min_p" in gen_cfg and gen_cfg["min_p"] is not None:
+                    extra_body["min_p"] = float(gen_cfg["min_p"])
+                if "xtc_probability" in gen_cfg and gen_cfg["xtc_probability"] is not None and float(gen_cfg["xtc_probability"]) > 0:
+                    extra_body["xtc_probability"] = float(gen_cfg["xtc_probability"])
+                if "xtc_threshold" in gen_cfg and gen_cfg["xtc_threshold"] is not None:
+                    extra_body["xtc_threshold"] = float(gen_cfg["xtc_threshold"])
+                if extra_body:
+                    gen_kwargs["extra_body"] = extra_body
+
                 try:
-                    response_stream = self.client.chat.completions.create(
-                        model=self.model_name,
-                        messages=optimized_messages,
-                        temperature=0.2,
-                        max_tokens=1500,
-                        stream=True
-                    )
+                    response_stream = self.client.chat.completions.create(**gen_kwargs)
                 except APIConnectionError:
                     err_msg = (
                         f"\n[bold red][Connection Error][/bold red] Unable to reach the model endpoint at {self.base_url}.\n"

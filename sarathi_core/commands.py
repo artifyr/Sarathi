@@ -6,7 +6,7 @@ from pathlib import Path
 from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
-from sarathi_core.config_manager import save_config
+import sarathi_core.config_manager as config_manager
 from sarathi_core.guardrail import SecurityGuardrailError
 
 console = Console()
@@ -186,7 +186,7 @@ def cmd_mcp(engine, args: str, render_header_fn):
             "command": command,
             "args": cmd_args
         }
-        save_config(engine.config)
+        config_manager.save_config(engine.config)
         console.print(f"\n[bold green][OK] MCP server '{name}' added to config.yaml.[/bold green]")
         
         try:
@@ -206,7 +206,7 @@ def cmd_mcp(engine, args: str, render_header_fn):
         if removed:
             if "mcp_servers" in engine.config and name in engine.config["mcp_servers"]:
                 del engine.config["mcp_servers"][name]
-                save_config(engine.config)
+                config_manager.save_config(engine.config)
             render_header_fn(engine)
             console.print(f"\n[bold green][OK] MCP server '{name}' and its tools removed.[/bold green]\n")
         else:
@@ -329,7 +329,7 @@ def cmd_cwd(engine, args: str, render_header_fn):
         new_dir = engine.guardrail.set_working_dir(path)
         engine.working_dir = str(new_dir)
         engine.config["paths"]["working_dir"] = str(new_dir)
-        save_config(engine.config)
+        config_manager.save_config(engine.config)
         render_header_fn(engine)
         console.print(f"\n[bold green][OK] Guardrail Working Directory updated to:[/] {engine.guardrail.working_dir}\n")
     except Exception as e:
@@ -428,7 +428,7 @@ def cmd_verbose(engine, args: str, render_header_fn):
     if "server" not in engine.config:
         engine.config["server"] = {}
     engine.config["server"]["verbose_tool_output"] = new_val
-    save_config(engine.config)
+    config_manager.save_config(engine.config)
     status_label = "[bold green]ENABLED (Showing full panels)[/bold green]" if new_val else "[bold yellow]SUPPRESSED (Showing compact badges)[/bold yellow]"
     console.print(f"\n[cyan]Verbose Tool Output:[/] {status_label}\n")
 
@@ -450,7 +450,7 @@ def cmd_security(engine, args: str, render_header_fn):
     if "security" not in engine.config:
         engine.config["security"] = {}
     engine.config["security"]["mode"] = arg
-    save_config(engine.config)
+    config_manager.save_config(engine.config)
     console.print(f"\n[bold green]Security Guardrail mode set to '{arg.upper()}'.[/bold green]\n")
 
 @commands.register("/ui", "Launches the Sarathi Modern Glassmorphic Web Dashboard: /ui [port]")
@@ -546,6 +546,79 @@ def cmd_schedule(engine, args: str, render_header_fn):
             console.print(f"\n[bold red]Job '{target_id}' not found.[/bold red]\n")
     else:
         console.print(f"[bold red]Unknown /schedule action '{subcmd}'. Use: list, add, remove[/bold red]")
+
+@commands.register("/subagent", "Inspect or configure subagent execution model & provider: /subagent [model|provider|reset|run <prompt>]")
+def cmd_subagent(engine, args: str, render_header_fn):
+    parts = [p.strip() for p in args.split() if p.strip()]
+    subcmd = parts[0].lower() if parts else "status"
+
+    agentic_cfg = engine.config.setdefault("agentic", {})
+    current_sub_model = getattr(engine, "subagent_default_model", None) or agentic_cfg.get("subagent_model") or f"{engine.model_name} (inherit parent)"
+    current_sub_prov = getattr(engine, "subagent_default_provider", None) or agentic_cfg.get("subagent_provider") or f"{engine.active_provider} (inherit parent)"
+
+    if subcmd in ["status", "info", "show"]:
+        from rich.panel import Panel
+        info_lines = [
+            f"[bold cyan]Subagent Execution Configuration:[/bold cyan]",
+            f"  - Configured Subagent Model: [bold yellow]{current_sub_model}[/bold yellow]",
+            f"  - Configured Subagent Provider: [bold green]{current_sub_prov}[/bold green]",
+            f"  - Parent Active Model: [dim]{engine.model_name} ({engine.active_provider})[/dim]",
+            f"",
+            f"[dim]Commands:[/dim]",
+            f"  /subagent model <model_name>      Set dedicated subagent model",
+            f"  /subagent provider <provider>     Set subagent provider (local, groq, openrouter, etc.)",
+            f"  /subagent reset                   Reset subagent to inherit parent model dynamically",
+            f"  /subagent run <task>              Execute a test subagent turn immediately"
+        ]
+        console.print(Panel("\n".join(info_lines), title="Sarathi Subagent Orchestrator", border_style="cyan"))
+
+    elif subcmd in ["model", "set-model"]:
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /subagent model <model_name>\nExample: /subagent model llama-3.3-70b-versatile\n")
+            return
+        target_model = parts[1]
+        engine.subagent_default_model = target_model
+        agentic_cfg["subagent_model"] = target_model
+        config_manager.save_config(engine.config)
+        console.print(f"\n[bold green][OK] Subagent model updated to: [yellow]{target_model}[/yellow][/bold green]\n")
+
+    elif subcmd in ["provider", "set-provider"]:
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /subagent provider <provider_name>\nExample: /subagent provider groq\n")
+            return
+        target_prov = parts[1].lower()
+        providers = engine.config.get("providers", {})
+        if target_prov not in providers:
+            avail = ", ".join(providers.keys())
+            console.print(f"\n[bold red]Unknown provider '{target_prov}'. Available: {avail}[/bold red]\n")
+            return
+        engine.subagent_default_provider = target_prov
+        agentic_cfg["subagent_provider"] = target_prov
+        config_manager.save_config(engine.config)
+        console.print(f"\n[bold green][OK] Subagent provider updated to: [green]{target_prov}[/green][/bold green]\n")
+
+    elif subcmd in ["reset", "clear"]:
+        engine.subagent_default_model = None
+        engine.subagent_default_provider = None
+        if "subagent_model" in agentic_cfg:
+            del agentic_cfg["subagent_model"]
+        if "subagent_provider" in agentic_cfg:
+            del agentic_cfg["subagent_provider"]
+        config_manager.save_config(engine.config)
+        console.print("\n[bold green][OK] Subagent configuration reset to inherit parent model.[/bold green]\n")
+
+    elif subcmd in ["run", "exec", "test"]:
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /subagent run <task description>\n")
+            return
+        task_prompt = " ".join(parts[1:])
+        console.print(f"\n[bold cyan][*] Spawning subagent for task: {task_prompt}[/bold cyan]")
+        from sarathi_core.tools import delegate_task
+        res = delegate_task(engine, task=task_prompt)
+        console.print(f"\n{res}\n")
+
+    else:
+        console.print(f"[bold red]Unknown /subagent action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
 @commands.register("/exit", "Exits Sarathi CLI.")
 def cmd_exit(engine, args: str, render_header_fn):

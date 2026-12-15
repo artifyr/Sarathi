@@ -195,6 +195,182 @@ def api_clear_memory():
     res = clear_memory(eng, target="all")
     return {"message": res}
 
+@app.get("/api/tools")
+def get_system_tools():
+    """Returns all registered core tools, dynamic tools, and MCP servers with schemas and descriptions."""
+    eng = get_engine()
+    categories = {
+        "core": {
+            "title": "Core File & System Engine",
+            "description": "Essential file inspection, editing, command execution, and runtime telemetry tools.",
+            "tools": []
+        },
+        "browser": {
+            "title": "Web Search & Extraction",
+            "description": "Live web search, Firecrawl scraping, and HTML content browsing.",
+            "tools": []
+        },
+        "memory": {
+            "title": "FTS5 Memory, Skills & Subagents",
+            "description": "Persistent memory indexing, skill workflows, and autonomous subagent delegation.",
+            "tools": []
+        },
+        "utilities": {
+            "title": "Storage Calculators & Helpers",
+            "description": "Mainframe DASD cylinder and disk unit conversion utilities.",
+            "tools": []
+        },
+        "mcp": {
+            "title": "MCP Tool Connectors",
+            "description": "External Model Context Protocol servers and integration tools.",
+            "tools": []
+        }
+    }
+
+    # Group known tools
+    core_names = {"list_files", "read_file", "write_file", "replace_file_content", "run_command", "set_cwd", "get_runtime_info"}
+    browser_names = {"web_search", "browse_page"}
+    memory_names = {"update_memory", "clear_memory", "search_memory", "create_skill", "list_skills", "read_skill", "create_dynamic_tool", "delegate_task"}
+    util_names = {"cyl_to_gb", "gb_to_cyl"}
+
+    for name, meta in eng.tools.items():
+        tool_item = {
+            "name": name,
+            "description": meta.get("description", ""),
+            "parameters": meta.get("schema", {}).get("properties", {}),
+            "required": meta.get("schema", {}).get("required", [])
+        }
+        if name in core_names:
+            categories["core"]["tools"].append(tool_item)
+        elif name in browser_names:
+            categories["browser"]["tools"].append(tool_item)
+        elif name in memory_names:
+            categories["memory"]["tools"].append(tool_item)
+        elif name in util_names:
+            categories["utilities"]["tools"].append(tool_item)
+        else:
+            categories["core"]["tools"].append(tool_item)
+
+    # MCP servers
+    for srv_name, srv_conf in eng.config.get("mcp_servers", {}).items():
+        categories["mcp"]["tools"].append({
+            "name": srv_name,
+            "description": f"MCP Server: command='{srv_conf.get('command', '')}', args={srv_conf.get('args', [])}",
+            "is_server": True,
+            "parameters": {},
+            "required": []
+        })
+
+    return {
+        "status": "ok",
+        "categories": categories,
+        "total_tools": sum(len(c["tools"]) for c in categories.values())
+    }
+
+@app.get("/api/config")
+def get_current_configuration():
+    """Returns current active system configuration for the WebUI Settings modal."""
+    eng = get_engine()
+    from sarathi_core.config_manager import load_config
+    cfg = load_config()
+    # Mask API keys for security, keep safe representation
+    providers = {}
+    for p_name, p_data in cfg.get("providers", {}).items():
+        prov_copy = dict(p_data)
+        raw_key = prov_copy.get("api_key", "")
+        if raw_key and raw_key not in ["not-needed", "none-reqd"] and not raw_key.endswith("_API_KEY"):
+            prov_copy["api_key_masked"] = raw_key[:4] + "••••" + raw_key[-4:] if len(raw_key) > 8 else "••••••••"
+        else:
+            prov_copy["api_key_masked"] = raw_key
+        providers[p_name] = prov_copy
+
+    return {
+        "status": "ok",
+        "server": cfg.get("server", {}),
+        "providers": providers,
+        "active_provider": eng.active_provider,
+        "active_model": eng.get_active_model_display(),
+        "generation": cfg.get("generation", {}),
+        "agentic": cfg.get("agentic", {}),
+        "webui": cfg.get("webui", {}),
+        "security": cfg.get("security", {}),
+        "mcp_servers": cfg.get("mcp_servers", {})
+    }
+
+@app.post("/api/config")
+async def update_configuration(update_data: Dict[str, Any]):
+    """Saves updated settings and updates in-memory engine and disk config.yaml."""
+    eng = get_engine()
+    from sarathi_core.config_manager import load_config, save_config
+    cfg = load_config()
+
+    with _engine_lock:
+        # 1. Update generation parameters
+        if "generation" in update_data and isinstance(update_data["generation"], dict):
+            if "generation" not in cfg:
+                cfg["generation"] = {}
+            cfg["generation"].update(update_data["generation"])
+            eng.config["generation"] = cfg["generation"]
+
+        # 2. Update webui preferences
+        if "webui" in update_data and isinstance(update_data["webui"], dict):
+            if "webui" not in cfg:
+                cfg["webui"] = {}
+            cfg["webui"].update(update_data["webui"])
+            eng.config["webui"] = cfg["webui"]
+
+        # 3. Update agentic settings
+        if "agentic" in update_data and isinstance(update_data["agentic"], dict):
+            if "agentic" not in cfg:
+                cfg["agentic"] = {}
+            cfg["agentic"].update(update_data["agentic"])
+            eng.config["agentic"] = cfg["agentic"]
+
+        # 4. Update server / active model or API key if provided
+        if "server" in update_data and isinstance(update_data["server"], dict):
+            srv_up = update_data["server"]
+            if "server" not in cfg:
+                cfg["server"] = {}
+            for k, v in srv_up.items():
+                if v is not None:
+                    cfg["server"][k] = v
+                    eng.config["server"][k] = v
+            if "model_name" in srv_up and srv_up["model_name"]:
+                eng.model_name = eng._format_model_name(srv_up["model_name"])
+            if "api_key" in srv_up and srv_up["api_key"] and not srv_up["api_key"].startswith("••"):
+                eng.api_key = eng._resolve_api_key(srv_up["api_key"])
+                eng.client = OpenAI(base_url=eng.base_url, api_key=eng.api_key)
+
+        save_config(cfg)
+
+        # Propagate to active sessions
+        for s in _sessions.values():
+            s_eng = s.get("engine")
+            if s_eng:
+                s_eng.config = cfg
+                if "generation" in cfg:
+                    s_eng.config["generation"] = cfg["generation"]
+                if "server" in cfg and "model_name" in cfg["server"]:
+                    s_eng.model_name = eng.model_name
+
+    return {"status": "ok", "message": "Settings successfully applied and saved."}
+
+@app.post("/api/config/reset")
+def reset_configuration_defaults():
+    """Resets configuration to repository default parameters."""
+    eng = get_engine()
+    from sarathi_core.config_manager import DEFAULT_CONFIG, save_config
+    import copy
+    default_copy = copy.deepcopy(DEFAULT_CONFIG)
+    with _engine_lock:
+        eng.config = default_copy
+        save_config(default_copy)
+        for s in _sessions.values():
+            s_eng = s.get("engine")
+            if s_eng:
+                s_eng.config = copy.deepcopy(default_copy)
+    return {"status": "ok", "message": "Configuration reset to defaults.", "config": default_copy}
+
 @app.post("/api/chat")
 def http_chat_turn(req: ChatTurnRequest):
     eng = get_engine()

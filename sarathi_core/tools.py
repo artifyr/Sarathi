@@ -77,6 +77,8 @@ class ReadSkillInput(BaseModel):
 class DelegateTaskInput(BaseModel):
     task: str = Field(validation_alias=AliasChoices("task", "task_description", "prompt", "instructions"), description="The self-contained objective or research task for the subagent to solve.")
     tools_subset: Optional[str] = Field(default="", validation_alias=AliasChoices("tools_subset", "tools", "allowed_tools"), description="Optional comma-separated list of tool names to grant to the subagent (e.g. 'read_file,run_command,web_search'). If omitted, defaults to standard research & execution tools.")
+    model: Optional[str] = Field(default=None, validation_alias=AliasChoices("model", "model_name", "subagent_model"), description="Optional model identifier or provider/model name (e.g. 'openrouter/deepseek/deepseek-r1:free', 'groq', 'llama-3.3-70b-versatile', 'local'). If omitted, defaults to configured subagent default or parent model.")
+    provider: Optional[str] = Field(default=None, validation_alias=AliasChoices("provider", "provider_name"), description="Optional provider identifier (e.g. 'local', 'groq', 'openrouter', 'openai', 'gemini').")
 
 # Mainframe DASD Calculation Schemas (Retained for backward compatibility)
 class CylToGbInput(BaseModel):
@@ -540,9 +542,10 @@ def browse_page(engine, url: str, max_chars: int = 4000) -> str:
         return f"Error browsing '{clean_url}': {e}"
 
 
-def delegate_task(engine, task: str, tools_subset: str = "") -> str:
+def delegate_task(engine, task: str, tools_subset: str = "", model: Optional[str] = None, provider: Optional[str] = None) -> str:
     """
     Spawns an isolated subagent with dedicated scratch context to run a self-contained task.
+    Supports targeting the same model or custom/alternate models and providers.
     Returns only the distilled summary or artifact path back to the parent conversation,
     preventing context window bloat during deep multi-step research or execution.
     """
@@ -573,6 +576,48 @@ def delegate_task(engine, task: str, tools_subset: str = "") -> str:
         child_engine.guardrail.working_dir = engine.guardrail.working_dir
         child_engine.conversation_history = []  # Completely isolated scratch context
 
+        # Check for model / provider overrides:
+        # Priority: explicit tool argument > config.agentic.subagent_model > parent engine active model
+        target_model = model or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model")
+        target_provider = provider or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider")
+
+        if target_provider or target_model:
+            providers = child_engine.config.get("providers", {})
+            if target_provider and target_provider.lower() in providers:
+                child_engine.switch_provider(target_provider.lower(), custom_model=target_model)
+            elif target_model and target_model.lower() in providers:
+                child_engine.switch_provider(target_model.lower())
+            elif target_model:
+                # Check MODEL_CATALOG for matching model entry
+                matched_opt = None
+                try:
+                    from sarathi_core.model_catalog import MODEL_CATALOG, ensure_provider_api_key
+                    for m in MODEL_CATALOG:
+                        if m.get("model_name", "").lower() == target_model.lower():
+                            matched_opt = m
+                            break
+                        if target_model.lower() in m.get("model_name", "").lower():
+                            matched_opt = m
+                            # Don't break immediately, keep searching for exact match
+                except Exception:
+                    matched_opt = None
+
+                if matched_opt:
+                    p_id = matched_opt.get("provider", child_engine.active_provider)
+                    p_info = providers.get(p_id, {})
+                    url = p_info.get("base_url", matched_opt.get("base_url"))
+                    key = p_info.get("api_key", matched_opt.get("api_key", "not-needed"))
+                    ctx = p_info.get("ctx_size", matched_opt.get("ctx_size", child_engine.ctx_size))
+                    child_engine.set_model(
+                        model_name=matched_opt.get("model_name", target_model),
+                        base_url=url,
+                        api_key=key,
+                        ctx_size=ctx,
+                        provider_name=p_id
+                    )
+                else:
+                    child_engine.set_model(model_name=target_model)
+
         # Filter registered tools in child to allowed subset
         filtered_tools = {}
         for t_name, t_meta in child_engine.tools.items():
@@ -583,6 +628,7 @@ def delegate_task(engine, task: str, tools_subset: str = "") -> str:
         # System directive for subagent to distill and conclude succinctly
         subagent_directive = (
             f"You are a specialized Sarathi Subagent delegated to solve an isolated objective.\n"
+            f"Active Model: {child_engine.model_name} (Provider: {child_engine.active_provider})\n"
             f"Task Objective:\n{clean_task}\n\n"
             f"Instructions:\n"
             f"- Use your permitted tools to inspect files, execute commands, or browse the web as needed.\n"
@@ -590,7 +636,12 @@ def delegate_task(engine, task: str, tools_subset: str = "") -> str:
         )
 
         child_result = child_engine.run_agent_turn(subagent_directive)
-        return f"[Sarathi Subagent Completed Task]\nObjective: {clean_task}\n\nOutcome Summary:\n{child_result}"
+        return (
+            f"[Sarathi Subagent Completed Task]\n"
+            f"Subagent Model: {child_engine.model_name} ({child_engine.active_provider})\n"
+            f"Objective: {clean_task}\n\n"
+            f"Outcome Summary:\n{child_result}"
+        )
 
     except Exception as e:
         return f"Error executing subagent task: {e}"
