@@ -51,41 +51,13 @@
 
 ---
 
-## Directory Structure
+## Modern WebUI
 
-```text
-Sarathi/
-├── sarathi.py                 # Main application CLI entrypoint
-├── config.example.yaml        # Clean template configuration for git
-├── config.yaml                # Active runtime configuration (ignored by git)
-├── SOUL.md                    # Core persona, system instructions, and boundaries
-├── requirements.txt           # Python package dependencies
-├── .gitignore                 # Configured git exclusions (keys, db, cache)
-├── sarathi_core/              # Core modular runtime engine
-│   ├── engine.py              # Central agent loop & tool orchestrator
-│   ├── menu.py                # Interactive terminal keyboard selector
-│   ├── model_catalog.py       # Catalog loader & OpenRouter models cache
-│   ├── commands.py            # Slash commands registry (/model, /mcp, etc.)
-│   ├── completer.py           # Tab-completion provider for prompt_toolkit
-│   ├── context_resolver.py    # System prompt builder & @-reference resolver
-│   ├── guardrail.py           # Path validation & write-protection guardrail
-│   ├── ingestion.py           # LangChain & ChromaDB vector ingestion
-│   ├── mcp_client.py          # Model Context Protocol stdio client
-│   ├── memory.py              # SQLite FTS5 full-text indexing engine
-│   ├── tinyjuice.py           # Token & context optimization compression engine
-│   ├── tool_parser.py         # Multi-format LLM tool call parser
-│   ├── tool_selector.py       # Intent-driven on-demand dynamic tool loader
-│   └── tools.py               # Built-in Pydantic system tools & file utils
-├── mcp_servers/               # Bundled MCP server implementations
-│   ├── git_inspector.py       # Git telemetry MCP server
-│   └── system_monitor.py      # System CPU/RAM/Disk telemetry MCP server
-└── sarathi_memory/            # Persistent storage (memory, skills, tools)
-    ├── MEMORY.md              # Long-term agent memory facts
-    ├── SOUL.md                # Working memory persona mirror
-    ├── USER.md                # User background & engineering preferences
-    ├── skills/                # User & agent defined procedural workflows
-    └── tools/                 # Dynamic runtime python tools
-```
+Sarathi includes a fast, dark-mode WebUI dashboard (`sarathi.py --ui` or `/ui` from the CLI) inspired by `llama.cpp`. It features real-time token streaming over WebSockets, multi-session browser tabs, an interactive Settings modal (generation parameters, tool toggles, and multi-model subagent configuration), ephemeral incognito chats, and live HITL security approval prompts.
+
+<p align="center">
+  <img src="assets/webui.png" alt="Sarathi WebUI" width="800" />
+</p>
 
 ---
 
