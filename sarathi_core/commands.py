@@ -620,6 +620,26 @@ def cmd_subagent(engine, args: str, render_header_fn):
     else:
         console.print(f"[bold red]Unknown /subagent action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
+@commands.register("/plan", "Switches Sarathi to read-only Plan Mode (mutating tools disabled).")
+def cmd_plan(engine, args: str, render_header_fn):
+    engine.execution_mode = "plan"
+    render_header_fn(engine)
+    console.print("\n[bold cyan][PLAN MODE][/bold cyan] Switched to read-only mode. Mutating tools (`write_file`, `replace_file_content`, `run_command`) are disabled until you run `/build`.\n")
+
+@commands.register("/build", "Switches Sarathi to Build Mode (file edits and commands enabled).")
+def cmd_build(engine, args: str, render_header_fn):
+    engine.execution_mode = "build"
+    render_header_fn(engine)
+    console.print("\n[bold green][BUILD MODE][/bold green] Full editing and command execution permissions restored.\n")
+
+@commands.register("/rollback", "Reverts workspace to the most recent auto-saved git checkpoint.")
+def cmd_rollback(engine, args: str, render_header_fn):
+    ok, msg = engine.rollback_checkpoint()
+    if ok:
+        console.print(f"\n[bold green][OK] {msg}[/bold green]\n")
+    else:
+        console.print(f"\n[bold yellow]{msg}[/bold yellow]\n")
+
 @commands.register("/exit", "Exits Sarathi CLI.")
 def cmd_exit(engine, args: str, render_header_fn):
     console.print("\n[bold cyan]Goodbye![/bold cyan]")

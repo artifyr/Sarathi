@@ -53,6 +53,17 @@ def resolve_inline_context_references(user_query: str, working_dir: Path, guardr
     attached_sources = []
     image_paths: List[Path] = []
 
+    # 0. Handle @map / @repo (AST repository map) with strict word boundaries
+    map_match = re.search(r"(?<![A-Za-z0-9_])@(map|repo)(?![A-Za-z0-9_./-])", user_query)
+    if map_match:
+        try:
+            from sarathi_core.repomap import generate_repo_map
+            repo_map = generate_repo_map(root_dir=str(working_dir), max_chars=6000)
+            attached_sections.append(f"### [ATTACHED REPO MAP]\n```\n{repo_map}\n```")
+            attached_sources.append(f"@{map_match.group(1)}")
+        except Exception as e:
+            attached_sections.append(f"### [ATTACHED REPO MAP]\n(Failed to generate repo map: {e})")
+
     # 1. Handle @diff
     if "@diff" in user_query:
         try:

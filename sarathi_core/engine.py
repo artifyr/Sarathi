@@ -2,6 +2,7 @@ import os
 import sys
 import json
 import re
+import threading
 import time
 import importlib.util
 from datetime import datetime
@@ -33,10 +34,10 @@ from sarathi_core.tool_parser import (
 from sarathi_core.tools import (
     update_memory, clear_memory, search_memory, create_skill, create_dynamic_tool,
     list_files, read_file, write_file, replace_file_content, run_command, set_cwd, get_runtime_info, firecrawl_web_search, browse_page,
-    delegate_task, list_skills, read_skill, cyl_to_gb, gb_to_cyl,
+    delegate_task, delegate_tasks, execute_code, list_skills, read_skill, get_repo_map, cyl_to_gb, gb_to_cyl,
     SaveMemoryInput, ClearMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
     ListFilesInput, ReadFileInput, WriteFileInput, ReplaceFileContentInput, RunCommandInput, SetCwdInput, RuntimeInfoInput, WebSearchInput, BrowsePageInput,
-    DelegateTaskInput, ListSkillsInput, ReadSkillInput, CylToGbInput, GbToCylInput
+    DelegateTaskInput, DelegateTasksInput, ExecuteCodeInput, ListSkillsInput, ReadSkillInput, GetRepoMapInput, CylToGbInput, GbToCylInput
 )
 
 console = Console()
@@ -98,6 +99,11 @@ class SarathiEngine:
         self.session_approved_commands = set()
         self.cancellation_event = None
         self.incognito_mode = False
+        self.execution_mode = "build"  # "build" (default) or "plan" (read-only)
+        self.checkpoints: List[Dict[str, Any]] = []
+        self._subagent_status_lock = threading.Lock()
+        self.subagent_statuses: Dict[str, Dict[str, Any]] = {}
+        self.subagent_status_callback: Optional[Callable[[List[Dict[str, Any]]], None]] = None
 
         os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
         os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
@@ -301,8 +307,11 @@ class SarathiEngine:
         self.register_tool("web_search", "Executes web search via Firecrawl API with zero-config DuckDuckGo fallback.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
         self.register_tool("browse_page", "Fetches an HTTP/HTTPS URL, strips noise/ads, and extracts clean markdown/text content.", BrowsePageInput, lambda **kw: browse_page(self, **kw))
         self.register_tool("delegate_task", "Delegates an isolated objective or research sub-task to a background subagent (optionally using a dedicated subagent model or provider).", DelegateTaskInput, lambda **kw: delegate_task(self, **kw))
+        self.register_tool("delegate_tasks", "Executes multiple isolated subagent tasks concurrently across specified models/providers, with optional git worktree isolation.", DelegateTasksInput, lambda **kw: delegate_tasks(self, **kw))
+        self.register_tool("execute_code", "Executes Python code in an isolated temporary directory with timeout, scrubbed environment, and TinyJuice output compression.", ExecuteCodeInput, lambda **kw: execute_code(self, **kw))
         self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
         self.register_tool("read_skill", "Reads a specific markdown skill workflow on demand.", ReadSkillInput, lambda **kw: read_skill(self, **kw))
+        self.register_tool("get_repo_map", "Generates a compact AST-based map of classes, methods, and functions in the working directory.", GetRepoMapInput, lambda **kw: get_repo_map(self, **kw))
 
         # Utilities
         self.register_tool("cyl_to_gb", "Converts 3390 Cylinders to GB.", CylToGbInput, lambda **kw: cyl_to_gb(self, **kw))
@@ -537,32 +546,170 @@ class SarathiEngine:
         # 3. Filter down to active tools for prompt
         return select_dynamic_tools(self.tools, user_query)
 
-    def build_system_prompt(self, active_tools: Dict[str, Any], project_context: str = "") -> str:
-        now = datetime.now()
-        current_datetime_str = now.strftime("%A, %B %d, %Y %I:%M:%S %p %Z").strip()
-        iso_datetime_str = now.isoformat()
-        soul_content = self.load_soul()
-        tool_desc = [f'- `{t_name}`: {t_info["description"]}' for t_name, t_info in active_tools.items()]
-        tools_block = "\n".join(tool_desc) if tool_desc else "- None loaded (core file operations available)."
-        mem_str = json.dumps(self.system_memory, indent=2) if self.system_memory else "None"
-        cwd_str = str(self.guardrail.working_dir)
-
-        system_prompt = (
-            f"{soul_content}\n\n"
-            f"CURRENT SYSTEM TIME & DATE (REAL-TIME):\n"
-            f"- Current Date & Time: {current_datetime_str}\n"
-            f"- ISO 8601 Timestamp: {iso_datetime_str}\n"
-            f"- Whenever the user asks for the current date or time, answer using this accurate real-time timestamp.\n\n"
-            f"Active Working Directory: {cwd_str}\n"
-            f"Active Learned Memory:\n{mem_str}\n\n"
+    def _get_untracked_files(self) -> set:
+        """Returns the set of untracked, non-ignored files in the working directory."""
+        import subprocess
+        res = subprocess.run(
+            ["git", "ls-files", "--others", "--exclude-standard"],
+            cwd=str(self.guardrail.working_dir),
+            capture_output=True,
+            text=True,
+            timeout=5
         )
-        custom_sys = self.config.get("generation", {}).get("system_prompt", "").strip()
-        if custom_sys:
-            system_prompt += f"--- USER CUSTOM SYSTEM MESSAGE ---\n{custom_sys}\n\n"
-        if project_context:
-            system_prompt += f"--- AUTO-LOADED PROJECT & CURATED CONTEXT ---\n{project_context}\n\n"
+        if res.returncode == 0:
+            return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+        return set()
 
-        system_prompt += (
+    def create_checkpoint(self) -> Optional[Dict[str, Any]]:
+        """
+        Creates a lightweight workspace checkpoint before mutating operations.
+        Captures:
+        - `stash`: git stash commit hash for any pre-existing tracked modifications (or None if clean).
+        - `untracked_before`: snapshot of untracked files so newly created files can be removed on rollback.
+        Always records a checkpoint inside a git repo even when the working tree is clean.
+        """
+        import subprocess
+        cwd = str(self.guardrail.working_dir)
+        try:
+            in_git = subprocess.run(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if in_git.returncode != 0 or in_git.stdout.strip().lower() != "true":
+                return None
+
+            untracked_before = self._get_untracked_files()
+            res = subprocess.run(
+                ["git", "stash", "create", f"sarathi-checkpoint-{datetime.now().strftime('%Y%m%d_%H%M%S')}"],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            stash_hash = res.stdout.strip() or None
+            cp = {
+                "stash": stash_hash,
+                "untracked_before": untracked_before,
+                "label": stash_hash[:8] if stash_hash else "clean-HEAD",
+            }
+            self.checkpoints.append(cp)
+            return cp
+        except Exception:
+            pass
+        return None
+
+    def rollback_checkpoint(self) -> Tuple[bool, str]:
+        """
+        Reverts the working tree to the most recent checkpoint created by Sarathi:
+        1. Reverts modified tracked files (`git checkout -- .`).
+        2. Re-applies pre-turn uncommitted tracked edits if a stash hash was recorded.
+        3. Removes untracked files created after the checkpoint while preserving pre-existing ones.
+        """
+        import subprocess
+        if not self.checkpoints:
+            return False, "No workspace checkpoints available to roll back."
+        cp = self.checkpoints.pop()
+        if isinstance(cp, str):
+            cp = {"stash": cp, "untracked_before": set(), "label": cp[:8]}
+
+        cwd = str(self.guardrail.working_dir)
+        stash_hash = cp.get("stash")
+        untracked_before = set(cp.get("untracked_before", set()))
+        label = cp.get("label", "checkpoint")
+
+        try:
+            # 1. Revert tracked modifications
+            co_res = subprocess.run(
+                ["git", "checkout", "--", "."],
+                cwd=cwd,
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            if co_res.returncode != 0:
+                return False, f"Failed to revert tracked files: {co_res.stderr.strip()}"
+
+            # 2. Restore pre-turn uncommitted tracked edits if present
+            if stash_hash:
+                apply_res = subprocess.run(
+                    ["git", "stash", "apply", stash_hash],
+                    cwd=cwd,
+                    capture_output=True,
+                    text=True,
+                    timeout=10
+                )
+                if apply_res.returncode != 0:
+                    return False, f"Failed to apply checkpoint {label}: {apply_res.stderr.strip()}"
+
+            # 3. Remove newly created untracked files (preserve pre-existing untracked files)
+            removed_count = 0
+            current_untracked = self._get_untracked_files()
+            for rel_path in current_untracked - untracked_before:
+                target = Path(cwd) / rel_path
+                try:
+                    if target.is_file() or target.is_symlink():
+                        target.unlink()
+                        removed_count += 1
+                except Exception:
+                    pass
+
+            suffix = f" (removed {removed_count} new file(s))" if removed_count else ""
+            return True, f"Rolled back workspace to checkpoint {label}{suffix}."
+        except Exception as e:
+            return False, f"Rollback failed: {e}"
+
+    @staticmethod
+    def _is_readonly_command(command_str: str) -> bool:
+        """
+        Strict allowlist check for safe read-only shell commands allowed in /plan mode.
+        Rejects shell redirection, piping, chaining, and command substitution.
+        """
+        clean = (command_str or "").strip()
+        if not clean:
+            return False
+        # Block redirection, chaining, piping, and subshell operators
+        forbidden = (">", "<", "|", ";", "&&", "||", "$(", "`", "\n", "\r")
+        if any(op in clean for op in forbidden):
+            return False
+        readonly_prefixes = (
+            "git status",
+            "git diff",
+            "git log",
+            "git branch",
+            "git show",
+            "ls",
+            "dir",
+            "pwd",
+            "cat ",
+            "type ",
+            "head ",
+            "tail ",
+            "echo ",
+            "whoami",
+            "python --version",
+            "python -V",
+            "get-childitem",
+            "get-content",
+            "select-string",
+        )
+        lowered = clean.lower()
+        for prefix in readonly_prefixes:
+            if lowered == prefix.strip() or lowered.startswith(prefix):
+                return True
+        return False
+
+    def build_system_prompt(self, active_tools: Dict[str, Any], project_context: str = "") -> str:
+        """
+        Builds the system prompt with KV Cache Prefix Lock:
+        - Static prefix (SOUL.md, directives, protocols) always appears first in deterministic byte order.
+        - Dynamic suffix (timestamp, cwd, memory, project context, active tools) always appears last.
+        """
+        soul_content = self.load_soul()
+        static_prefix = (
+            f"{soul_content}\n\n"
             "SELF-DIAGNOSIS & CAPABILITIES:\n"
             "- You have full read/write access to `config.yaml`, `SOUL.md`, `MEMORY.md`, `USER.md`, and working directory files.\n"
             "- To change the active working directory or guardrail boundary at runtime upon user request, call the `set_cwd` tool with `{\"directory_path\": \"<target_path>\"}`.\n"
@@ -577,7 +724,6 @@ class SarathiEngine:
             "- When updating or configuring other permitted files, NEVER overwrite the entire file with `write_file`.\n"
             "- ALWAYS use `replace_file_content` to make surgical, in-place changes to only the lines being modified. First use `read_file` to inspect the exact lines and indentation, then invoke `replace_file_content` with the exact `target_content` and `replacement_content`.\n"
             "- `write_file` is strictly reserved for creating entirely NEW files that do not exist yet.\n\n"
-            f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n\n"
             "TOOL CALLING PROTOCOL:\n"
             "To invoke a tool, output a clean JSON codeblock or tool call with this schema:\n"
             "```json\n"
@@ -585,17 +731,141 @@ class SarathiEngine:
             "You can invoke tools multiple times across successive steps until the objective is completed.\n"
             "OUTPUT FORMATTING MANDATE:\n"
             "- When writing explanations, use clean, readable technical prose.\n"
-            "- CRITICAL FOR CODE & SCRIPTS: Whenever outputting code, HTML, CSS, JavaScript, shell commands, or configuration snippets, ALWAYS wrap them in standard Markdown fenced code blocks with the language identifier (e.g. ```html ... ```, ```python ... ```, ```bash ... ```) so that the user interface can highlight syntax and provide copy buttons.\n"
+            "- CRITICAL FOR CODE & SCRIPTS: Whenever outputting code, HTML, CSS, JavaScript, shell commands, or configuration snippets, ALWAYS wrap them in standard Markdown fenced code blocks with the language identifier (e.g. ```html ... ```, ```python ... ```, ```bash ... ```) so that the user interface can highlight syntax and provide copy buttons.\n\n"
         )
-        return system_prompt
+
+        # Dynamic suffix (placed after static prefix to maximize KV cache hits)
+        now = datetime.now()
+        current_datetime_str = now.strftime("%A, %B %d, %Y %I:%M:%S %p %Z").strip()
+        iso_datetime_str = now.isoformat()
+        tool_desc = [f'- `{t_name}`: {t_info["description"]}' for t_name, t_info in sorted(active_tools.items())]
+        tools_block = "\n".join(tool_desc) if tool_desc else "- None loaded (core file operations available)."
+        mem_str = json.dumps(self.system_memory, indent=2, sort_keys=True) if self.system_memory else "None"
+        cwd_str = str(self.guardrail.working_dir)
+
+        dynamic_suffix = (
+            f"--- DYNAMIC SESSION CONTEXT ---\n"
+            f"Execution Mode: {self.execution_mode.upper()}"
+            f"{' (READ-ONLY: mutating tools disabled; output a plan first)' if self.execution_mode == 'plan' else ''}\n"
+            f"CURRENT SYSTEM TIME & DATE (REAL-TIME):\n"
+            f"- Current Date & Time: {current_datetime_str}\n"
+            f"- ISO 8601 Timestamp: {iso_datetime_str}\n"
+            f"- Whenever the user asks for the current date or time, answer using this accurate real-time timestamp.\n\n"
+            f"Active Working Directory: {cwd_str}\n"
+            f"Active Learned Memory:\n{mem_str}\n\n"
+        )
+        custom_sys = self.config.get("generation", {}).get("system_prompt", "").strip()
+        if custom_sys:
+            dynamic_suffix += f"--- USER CUSTOM SYSTEM MESSAGE ---\n{custom_sys}\n\n"
+        if project_context:
+            dynamic_suffix += f"--- AUTO-LOADED PROJECT & CURATED CONTEXT ---\n{project_context}\n\n"
+        dynamic_suffix += f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n"
+
+        return static_prefix + dynamic_suffix
 
     def check_tool_security_and_hitl(self, tool_name: str, tool_args: Dict[str, Any]) -> Tuple[bool, str]:
         """
         Evaluates security guardrail classification and Human-in-the-Loop (HITL) confirmation.
         Returns: (approved: bool, message: str)
         """
+        # 0. Plan Mode enforcement (read-only)
+        if getattr(self, "execution_mode", "build") == "plan":
+            plan_blocked_tools = {
+                "write_file",
+                "replace_file_content",
+                "execute_code",
+                "create_skill",
+                "create_dynamic_tool",
+                "update_memory",
+                "clear_memory",
+                "set_cwd",
+            }
+            if tool_name in plan_blocked_tools:
+                return False, (
+                    f"[Plan Mode Active] Tool '{tool_name}' is blocked in read-only /plan mode. "
+                    "Present your proposed plan to the user and ask them to switch to /build before making changes."
+                )
+
+            if tool_name == "run_command":
+                cmd_str = tool_args.get("command", "").strip()
+                cat, _ = self.guardrail.classify_command(cmd_str)
+                if not self._is_readonly_command(cmd_str) or cat != "SAFE":
+                    return False, (
+                        f"[Plan Mode Active] Command '{cmd_str}' is blocked in read-only /plan mode. "
+                        "Only safe read-only inspection commands (e.g., git status, git diff, ls, dir, cat) are permitted."
+                    )
+
+            # Block likely mutating MCP or custom tools in plan mode
+            known_safe_tools = {
+                "read_file", "list_files", "search_memory", "get_runtime_info",
+                "web_search", "browse_page", "list_skills", "read_skill", "get_repo_map",
+                "cyl_to_gb", "gb_to_cyl", "run_command", "delegate_task",
+            }
+            mutating_tokens = ("write", "edit", "delete", "remove", "create", "update", "put", "post", "patch", "drop", "insert", "set_", "rm_", "push", "commit")
+            if tool_name not in known_safe_tools and any(tok in tool_name.lower() for tok in mutating_tokens):
+                return False, (
+                    f"[Plan Mode Active] Mutating tool '{tool_name}' is blocked in read-only /plan mode. "
+                    "Present your proposed plan to the user and ask them to switch to /build before making changes."
+                )
+
+        # Auto-checkpoint before mutating file operations in build mode
+        if tool_name in {"write_file", "replace_file_content"}:
+            self.create_checkpoint()
         sec_cfg = self.config.get("security", {})
         sec_mode = sec_cfg.get("mode", "moderate").lower()
+
+        # 0b. Sandboxed code execution HITL check (strict & moderate require approval)
+        if tool_name == "execute_code":
+            code_preview = str(tool_args.get("code", "")).strip()
+            if "execute_code" in self.session_approved_tools:
+                self.guardrail.log_audit_event(
+                    tool_name=tool_name,
+                    tool_args={"code_len": len(code_preview), "use_docker": tool_args.get("use_docker", False)},
+                    decision="SESSION_ALLOWED",
+                    reason="Session approval active",
+                )
+                return True, "Approved via session whitelist."
+
+            if sec_mode in ("strict", "moderate"):
+                reason = "Sandboxed Python code execution"
+                if hasattr(self, "hitl_callback") and callable(self.hitl_callback):
+                    res = self.hitl_callback(tool_name, code_preview[:200], "CODE_EXEC", reason, tool_args)
+                    approved, resp_type = res if isinstance(res, tuple) else (bool(res), "y" if res else "n")
+                    self.guardrail.log_audit_event(
+                        tool_name=tool_name,
+                        tool_args={"code_len": len(code_preview), "use_docker": tool_args.get("use_docker", False)},
+                        decision="APPROVED_ONCE" if approved else "DENIED",
+                        reason=reason,
+                        user_response=resp_type,
+                    )
+                    if approved:
+                        return True, "User approved code execution."
+                    return False, "Code execution cancelled by user via remote interface."
+
+                console.print(Panel(
+                    f"[bold yellow]Tool:[/bold yellow] [cyan]execute_code[/cyan]\n"
+                    f"[bold yellow]Code Preview:[/bold yellow] [dim]{code_preview[:300]}[/dim]\n"
+                    f"[bold yellow]Docker Sandbox:[/bold yellow] {bool(tool_args.get('use_docker', False))}\n\n"
+                    f"[bold cyan][Y] Approve once   [A] Always allow in session   [N] Deny (Default)[/bold cyan]",
+                    title="[bold yellow][!] Security Confirmation Required (HITL)[/bold yellow]",
+                    border_style="yellow",
+                    expand=False,
+                ))
+                try:
+                    choice = input("Approve code execution? [y/a/N]: ").strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    choice = "n"
+                if choice in ("y", "yes"):
+                    self.guardrail.log_audit_event(tool_name, {"code_len": len(code_preview)}, "APPROVED_ONCE", reason, choice)
+                    return True, "User approved code execution."
+                if choice in ("a", "always"):
+                    self.session_approved_tools.add("execute_code")
+                    self.guardrail.log_audit_event(tool_name, {"code_len": len(code_preview)}, "SESSION_ALLOWED", reason, choice)
+                    return True, "Approved execute_code for session."
+                self.guardrail.log_audit_event(tool_name, {"code_len": len(code_preview)}, "DENIED", reason, choice)
+                return False, "Code execution denied by user."
+
+            return True, "Auto-approved in YOLO mode."
 
         # YOLO mode auto-approves all non-blacklisted commands
         # 1. Shell commands check

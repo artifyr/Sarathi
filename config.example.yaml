@@ -98,3 +98,8 @@ search:
 # Security Guardrail (Tirith Layer): strict | moderate | yolo
 security:
   mode: moderate
+
+# Sandboxed Python Execution (execute_code tool)
+sandbox:
+  use_docker: false
+  timeout_seconds: 15

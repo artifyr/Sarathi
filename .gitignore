@@ -42,4 +42,7 @@ references/
 .agents/
 todo.md
 docs/
+tests/
+*CHECKLIST*.md
+tests/
 

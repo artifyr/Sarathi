@@ -5,7 +5,7 @@ import shutil
 import psutil
 import requests
 import subprocess
-from typing import Optional
+from typing import Optional, List, Dict, Any
 from datetime import datetime
 from pathlib import Path
 from pydantic import BaseModel, Field, AliasChoices
@@ -74,11 +74,25 @@ class ListSkillsInput(BaseModel):
 class ReadSkillInput(BaseModel):
     skill_name: str = Field(description="Name of the skill file.")
 
+class GetRepoMapInput(BaseModel):
+    max_tokens: int = Field(default=1500, description="Approximate token budget for the AST repo map.")
+    path: Optional[str] = Field(default=None, description="Optional subdirectory inside the safe working directory to map.")
+
 class DelegateTaskInput(BaseModel):
     task: str = Field(validation_alias=AliasChoices("task", "task_description", "prompt", "instructions"), description="The self-contained objective or research task for the subagent to solve.")
     tools_subset: Optional[str] = Field(default="", validation_alias=AliasChoices("tools_subset", "tools", "allowed_tools"), description="Optional comma-separated list of tool names to grant to the subagent (e.g. 'read_file,run_command,web_search'). If omitted, defaults to standard research & execution tools.")
     model: Optional[str] = Field(default=None, validation_alias=AliasChoices("model", "model_name", "subagent_model"), description="Optional model identifier or provider/model name (e.g. 'openrouter/deepseek/deepseek-r1:free', 'groq', 'llama-3.3-70b-versatile', 'local'). If omitted, defaults to configured subagent default or parent model.")
     provider: Optional[str] = Field(default=None, validation_alias=AliasChoices("provider", "provider_name"), description="Optional provider identifier (e.g. 'local', 'groq', 'openrouter', 'openai', 'gemini').")
+
+class DelegateTasksInput(BaseModel):
+    tasks: List[Dict[str, Any]] = Field(description="List of subagent task specs: each dict supports 'task' (required), and optional 'tools_subset', 'model', 'provider', 'label'.")
+    max_workers: int = Field(default=4, ge=1, le=8, description="Maximum number of concurrent subagents (default 4).")
+    worktree: bool = Field(default=False, description="When True inside a git repo, isolate each subagent in its own temporary git worktree.")
+
+class ExecuteCodeInput(BaseModel):
+    code: str = Field(validation_alias=AliasChoices("code", "script", "python_code"), description="Python source code to execute inside an isolated temporary directory.")
+    timeout_seconds: int = Field(default=15, ge=1, le=120, description="Execution timeout in seconds (default 15).")
+    use_docker: bool = Field(default=False, description="When True, run inside an isolated Docker container (--network none --memory 256m).")
 
 # Mainframe DASD Calculation Schemas (Retained for backward compatibility)
 class CylToGbInput(BaseModel):
@@ -621,7 +635,7 @@ def delegate_task(engine, task: str, tools_subset: str = "", model: Optional[str
         # Filter registered tools in child to allowed subset
         filtered_tools = {}
         for t_name, t_meta in child_engine.tools.items():
-            if t_name in allowed_tools_list and t_name != "delegate_task": # Prevent recursive delegation
+            if t_name in allowed_tools_list and t_name not in ("delegate_task", "delegate_tasks"): # Prevent recursive delegation
                 filtered_tools[t_name] = t_meta
         child_engine.tools = filtered_tools
 
@@ -648,8 +662,415 @@ def delegate_task(engine, task: str, tools_subset: str = "", model: Optional[str
 
 
 # ==============================================================================
+# 3b. CONCURRENT SUBAGENT POOL & SANDBOXED PYTHON EXECUTION (PHASE 3)
+# ==============================================================================
+
+_SANDBOX_SAFE_ENV_KEYS = (
+    "PATH",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "WINDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "HOME",
+    "USERPROFILE",
+)
+
+
+def _build_scrubbed_env() -> Dict[str, str]:
+    """Strict allowlist of safe OS variables so custom secrets in os.environ can never leak."""
+    return {k: os.environ[k] for k in _SANDBOX_SAFE_ENV_KEYS if k in os.environ}
+
+
+def _force_rmtree(path: Path) -> None:
+    """Removes a directory tree on Windows/POSIX, clearing read-only attributes on locked/readonly files."""
+    import stat
+
+    def _on_rm_error(func, fpath, _exc_info):
+        try:
+            os.chmod(fpath, stat.S_IWRITE | stat.S_IREAD)
+            func(fpath)
+        except Exception:
+            pass
+
+    if path.exists():
+        shutil.rmtree(path, onerror=_on_rm_error)
+
+
+def _cleanup_git_worktree(repo_root: str, wt_dir: Path, branch_name: str) -> None:
+    """Force-removes a temporary git worktree, prunes stale metadata, and deletes its temp branch."""
+    import subprocess
+
+    try:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(wt_dir)],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+    except Exception:
+        pass
+
+    _force_rmtree(wt_dir)
+
+    try:
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+    try:
+        subprocess.run(
+            ["git", "branch", "-D", branch_name],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        pass
+
+
+def _update_subagent_status(engine, task_id: str, label: str, status: str, detail: str = "") -> None:
+    """Thread-safe update of subagent telemetry for TUI and WebUI."""
+    lock = getattr(engine, "_subagent_status_lock", None)
+    if lock is None:
+        import threading
+        lock = threading.Lock()
+        engine._subagent_status_lock = lock
+    if not hasattr(engine, "subagent_statuses"):
+        engine.subagent_statuses = {}
+
+    snapshot = None
+    with lock:
+        engine.subagent_statuses[task_id] = {
+            "id": task_id,
+            "label": label,
+            "status": status,
+            "detail": detail,
+            "updated_at": datetime.now().isoformat(),
+        }
+        snapshot = list(engine.subagent_statuses.values())
+
+    cb = getattr(engine, "subagent_status_callback", None)
+    if callable(cb):
+        try:
+            cb(snapshot)
+        except Exception:
+            pass
+
+
+def delegate_tasks(
+    engine,
+    tasks: List[Dict[str, Any]],
+    max_workers: int = 4,
+    worktree: bool = False,
+) -> str:
+    """
+    Executes multiple subagent tasks concurrently via ThreadPoolExecutor.
+    Supports optional per-subagent git worktree isolation (`worktree=True`)
+    with guaranteed cleanup via try...finally and thread-safe telemetry updates.
+    """
+    import subprocess
+    import tempfile
+    import uuid
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    if not tasks or not isinstance(tasks, list):
+        return "Error: 'tasks' must be a non-empty list of task objects."
+
+    repo_root = str(engine.guardrail.working_dir)
+    if worktree:
+        try:
+            chk = subprocess.run(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if chk.returncode != 0 or chk.stdout.strip().lower() != "true":
+                return "Error: worktree=True requires the working directory to be inside a valid git repository."
+        except Exception as e:
+            return f"Error: Unable to verify git repository for worktree isolation: {e}"
+
+    capped_workers = max(1, min(int(max_workers or 4), len(tasks), 8))
+    results_by_idx: Dict[int, str] = {}
+
+    # Register all tasks as queued before dispatching
+    task_entries = []
+    for idx, spec in enumerate(tasks):
+        if not isinstance(spec, dict):
+            spec = {"task": str(spec)}
+        task_text = str(spec.get("task", "")).strip()
+        task_id = f"sub-{uuid.uuid4().hex[:8]}"
+        label = str(spec.get("label") or f"Subagent #{idx + 1}")
+        task_entries.append((idx, task_id, label, spec, task_text))
+        _update_subagent_status(engine, task_id, label, "queued", task_text[:60])
+
+    def _run_one(entry):
+        idx, task_id, label, spec, task_text = entry
+        if not task_text:
+            _update_subagent_status(engine, task_id, label, "failed", "Empty task")
+            return idx, f"[{label}] Error: Empty task."
+
+        _update_subagent_status(engine, task_id, label, "running", task_text[:60])
+        wt_base_dir: Optional[Path] = None
+        wt_dir: Optional[Path] = None
+        branch_name: Optional[str] = None
+        diff_report = ""
+
+        try:
+            from sarathi_core.engine import SarathiEngine
+            from sarathi_core.guardrail import SarathiGuardrail
+
+            target_workdir = repo_root
+            if worktree:
+                branch_name = f"sarathi-wt-{uuid.uuid4().hex[:8]}"
+                wt_base_dir = Path(tempfile.mkdtemp(prefix="sarathi_wt_"))
+                wt_dir = wt_base_dir / branch_name
+                add_res = subprocess.run(
+                    ["git", "worktree", "add", "-b", branch_name, str(wt_dir), "HEAD"],
+                    cwd=repo_root,
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                if add_res.returncode != 0:
+                    raise RuntimeError(f"Failed to create git worktree: {add_res.stderr.strip()}")
+                target_workdir = str(wt_dir)
+
+            child_engine = SarathiEngine()
+            child_engine.initialize()
+            child_engine.active_provider = engine.active_provider
+            child_engine.model_name = engine.model_name
+            child_engine.base_url = engine.base_url
+            child_engine.api_key = engine.api_key
+            child_engine.ctx_size = engine.ctx_size
+            child_engine.working_dir = target_workdir
+            child_engine.guardrail = SarathiGuardrail(working_dir=target_workdir)
+            child_engine.execution_mode = getattr(engine, "execution_mode", "build")
+            child_engine.conversation_history = []
+
+            # Apply model / provider overrides if supplied
+            req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model")
+            req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider")
+            if req_provider or req_model:
+                providers = child_engine.config.get("providers", {})
+                if req_provider and str(req_provider).lower() in providers:
+                    child_engine.switch_provider(str(req_provider).lower(), custom_model=req_model)
+                elif req_model and str(req_model).lower() in providers:
+                    child_engine.switch_provider(str(req_model).lower())
+                elif req_model:
+                    child_engine.set_model(model_name=str(req_model))
+
+            # Filter allowed tools and block recursive delegation
+            tools_subset = str(spec.get("tools_subset") or "")
+            allowed = [t.strip() for t in tools_subset.split(",") if t.strip()] if tools_subset else [
+                "read_file", "list_files", "replace_file_content", "write_file",
+                "run_command", "web_search", "browse_page", "get_runtime_info", "get_repo_map",
+            ]
+            child_engine.tools = {
+                t_name: t_meta
+                for t_name, t_meta in child_engine.tools.items()
+                if t_name in allowed and t_name not in ("delegate_task", "delegate_tasks")
+            }
+
+            directive = (
+                f"You are a specialized Sarathi Subagent ({label}) running in parallel.\n"
+                f"Active Model: {child_engine.model_name} (Provider: {child_engine.active_provider})\n"
+                f"Task Objective:\n{task_text}\n\n"
+                f"Return a concise final summary of findings, actions taken, and status."
+            )
+            outcome = child_engine.run_agent_turn(directive)
+
+            if worktree and wt_dir and wt_dir.exists():
+                diff_res = subprocess.run(
+                    ["git", "diff"],
+                    cwd=str(wt_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                status_res = subprocess.run(
+                    ["git", "status", "--porcelain"],
+                    cwd=str(wt_dir),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                parts = []
+                if status_res.stdout.strip():
+                    parts.append(f"Changed files:\n{status_res.stdout.strip()}")
+                if diff_res.stdout.strip():
+                    parts.append(f"Diff:\n```diff\n{diff_res.stdout.strip()[:4000]}\n```")
+                if parts:
+                    diff_report = "\n" + "\n".join(parts)
+
+            _update_subagent_status(engine, task_id, label, "completed", "Done")
+            return idx, (
+                f"### {label} ({child_engine.model_name})\n"
+                f"Status: completed\n"
+                f"Objective: {task_text}\n\n"
+                f"{outcome}{diff_report}"
+            )
+
+        except Exception as e:
+            _update_subagent_status(engine, task_id, label, "failed", str(e)[:120])
+            return idx, f"### {label}\nStatus: failed\nError: {e}"
+        finally:
+            if worktree and wt_dir and branch_name:
+                _cleanup_git_worktree(repo_root, wt_dir, branch_name)
+            if wt_base_dir and wt_base_dir.exists():
+                _force_rmtree(wt_base_dir)
+
+    with ThreadPoolExecutor(max_workers=capped_workers) as pool:
+        futures = [pool.submit(_run_one, entry) for entry in task_entries]
+        for fut in as_completed(futures):
+            idx, text = fut.result()
+            results_by_idx[idx] = text
+
+    ordered = [results_by_idx[i] for i in sorted(results_by_idx.keys())]
+    return "[Sarathi Parallel Subagents Summary]\n\n" + "\n\n---\n\n".join(ordered)
+
+
+def _kill_process_tree(proc) -> None:
+    """Terminates a subprocess and its entire child process tree cleanly on Windows/POSIX."""
+    import signal
+    import subprocess
+
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=5,
+            )
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def execute_code(
+    engine,
+    code: str,
+    timeout_seconds: int = 15,
+    use_docker: bool = False,
+) -> str:
+    """
+    Executes Python code inside an isolated temporary directory with:
+    - Strict env-var allowlisting (prevents secret leakage from os.environ).
+    - Isolated Python flag (`-I`) and strict timeout with process-tree cleanup.
+    - Optional Docker backend (`--network none --memory 256m`).
+    - Output truncation and secret redaction via TinyJuice.
+    """
+    import subprocess
+    import sys
+    import tempfile
+    from sarathi_core.tinyjuice import TinyJuiceCompressor
+
+    clean_code = str(code or "")
+    if not clean_code.strip():
+        return "Error: Cannot execute empty code."
+
+    timeout = max(1, min(int(timeout_seconds or 15), 120))
+    compressor = TinyJuiceCompressor()
+    sandbox_cfg = engine.config.get("sandbox", {}) if hasattr(engine, "config") and isinstance(engine.config, dict) else {}
+    run_docker = bool(use_docker or sandbox_cfg.get("use_docker", False))
+
+    with tempfile.TemporaryDirectory(prefix="sarathi_sandbox_") as tmp_dir:
+        script_path = Path(tmp_dir) / "script.py"
+        script_path.write_text(clean_code, encoding="utf-8")
+
+        if run_docker:
+            if not shutil.which("docker"):
+                return "Error: use_docker=True was requested, but Docker is not installed or not available on PATH."
+            cmd = [
+                "docker", "run", "--rm",
+                "--network", "none",
+                "--memory", "256m",
+                "-v", f"{tmp_dir}:/sandbox:ro",
+                "-w", "/sandbox",
+                "python:3.11-slim",
+                "python", "-I", "/sandbox/script.py",
+            ]
+        else:
+            cmd = [sys.executable, "-I", str(script_path)]
+
+        scrubbed_env = _build_scrubbed_env()
+        popen_kwargs: Dict[str, Any] = {
+            "cwd": tmp_dir,
+            "env": scrubbed_env,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        else:
+            popen_kwargs["start_new_session"] = True
+
+        proc = None
+        try:
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+            stdout, stderr = proc.communicate(timeout=timeout)
+            rc = proc.returncode
+            raw = f"Exit code: {rc}\n"
+            if stdout:
+                raw += f"STDOUT:\n{stdout}\n"
+            if stderr:
+                raw += f"STDERR:\n{stderr}\n"
+            pruned = compressor.prune_logs(raw.strip())
+            return compressor.redact_secrets(pruned)
+        except subprocess.TimeoutExpired:
+            partial_out = ""
+            partial_err = ""
+            if proc is not None:
+                _kill_process_tree(proc)
+                try:
+                    partial_out, partial_err = proc.communicate(timeout=3)
+                except Exception:
+                    pass
+            raw = f"Error: Code execution timed out after {timeout} seconds (process tree terminated).\n"
+            if partial_out:
+                raw += f"PARTIAL STDOUT:\n{partial_out}\n"
+            if partial_err:
+                raw += f"PARTIAL STDERR:\n{partial_err}\n"
+            pruned = compressor.prune_logs(raw.strip())
+            return compressor.redact_secrets(pruned)
+        except Exception as e:
+            return compressor.redact_secrets(f"Error executing code: {e}")
+
+
+# ==============================================================================
 # 4. DASD STORAGE CALCULATORS
 # ==============================================================================
+
+def get_repo_map(engine, max_tokens: int = 1500, path: Optional[str] = None) -> str:
+    """Returns a compact AST-based structural map of the active working directory (validated by guardrail)."""
+    from sarathi_core.repomap import generate_repo_map
+    from sarathi_core.guardrail import SecurityGuardrailError
+    try:
+        target_dir = engine.guardrail.validate_path(path or ".", write_mode=False)
+    except SecurityGuardrailError as e:
+        return f"Security Guardrail Block: {e}"
+    max_chars = max(500, int(max_tokens) * 4)
+    return generate_repo_map(root_dir=str(target_dir), max_chars=max_chars)
 
 def cyl_to_gb(engine, cylinders: float) -> str:
     kb = round(cylinders * 849.96, 2)
