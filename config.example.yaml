@@ -72,6 +72,16 @@ mcp_servers:
     args:
       - -y
       - "@upstash/context7-mcp"
+  sequential-thinking:
+    command: npx
+    args:
+      - -y
+      - "@modelcontextprotocol/server-sequential-thinking"
+  playwright:
+    command: npx
+    args:
+      - -y
+      - "@playwright/mcp"
   git_inspector:
     command: python
     args:
