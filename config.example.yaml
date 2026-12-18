@@ -67,6 +67,11 @@ paths:
   working_dir: .
 
 mcp_servers:
+  context7:
+    command: npx
+    args:
+      - -y
+      - "@upstash/context7-mcp"
   git_inspector:
     command: python
     args:

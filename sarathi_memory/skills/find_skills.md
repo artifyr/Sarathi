@@ -1,7 +1,7 @@
 # Find Skills Workflow & Ecosystem Discovery
 
 ## Objective
-This skill enables Sarathi to discover, search, inspect, and install agent skills from the open ecosystem (`skills.sh` / `npx skills`) for itself or for Antigravity, extending its procedural capabilities on demand.
+This skill enables Sarathi to discover, search, inspect, and install agent skills from the open ecosystem (`skills.sh` / `npx skills`), extending its procedural capabilities on demand.
 
 ---
 
@@ -28,7 +28,7 @@ To list skills contained in a repository before installing:
 npx -y skills add <owner/repo> --list
 ```
 
-### 3. Install a Skill for Sarathi & Antigravity
+### 3. Install a Skill for Sarathi
 To install a skill globally:
 ```bash
 npx -y skills add <package> --skill <skill_name> -g -y

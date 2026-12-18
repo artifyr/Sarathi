@@ -37,7 +37,12 @@ DEFAULT_CONFIG = {
             "ctx_size": 16384
         }
     },
-    "mcp_servers": {},
+    "mcp_servers": {
+        "context7": {
+            "command": "npx",
+            "args": ["-y", "@upstash/context7-mcp"]
+        }
+    },
     "paths": {
         "memory_dir": "./sarathi_memory",
         "skills_dir": "./sarathi_memory/skills",
