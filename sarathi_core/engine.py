@@ -284,12 +284,13 @@ class SarathiEngine:
                     pass
         return "You are Sarathi, a highly capable, autonomous universal systems co-pilot and engineering assistant."
 
-    def initialize(self):
+    def initialize(self, quiet: bool = False):
         """Initializes core tools and checks endpoints quickly without eager MCP blocking."""
         try:
             detected = self.auto_detect_active_model()
             if detected:
-                console.print(f"[bold green][OK] Connected to {self.active_provider} | Dynamic Model: {detected}[/bold green]")
+                if not quiet:
+                    console.print(f"[bold green][OK] Connected to {self.active_provider} | Dynamic Model: {detected}[/bold green]")
             else:
                 self.client.models.list()
                 console.print(f"[bold green][OK] Connection established with {self.active_provider} ({self.base_url})![/bold green]")
@@ -325,7 +326,7 @@ class SarathiEngine:
 
         # On-Demand MCP Servers: Ready on standby (not eagerly booted, enabling instant startup)
         mcp_servers = list(self.mcp_manager.servers.keys())
-        if mcp_servers:
+        if mcp_servers and not quiet:
             console.print(f"[dim cyan][Dynamic Loader] MCP servers on standby (loaded on demand): {', '.join(mcp_servers)}[/dim cyan]")
 
     def ensure_mcp_server_loaded(self, server_name: str) -> List[str]:

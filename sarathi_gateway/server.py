@@ -44,7 +44,7 @@ def get_engine() -> SarathiEngine:
         with _engine_lock:
             if _engine is None:
                 _engine = SarathiEngine()
-                _engine.initialize()
+                _engine.initialize(quiet=True)
     return _engine
 
 # Session Store: session_id -> { "history": [...], "engine": SarathiEngine, "lock": threading.Lock(), "cancellation": threading.Event() }
@@ -57,7 +57,7 @@ def get_session(session_id: str, is_incognito: bool = False) -> Dict[str, Any]:
     with _engine_lock:
         if session_id not in _sessions:
             eng = SarathiEngine()
-            eng.initialize()
+            eng.initialize(quiet=True)
             
             # Determine incognito status
             incognito = is_incognito or session_id.startswith("incognito_")
@@ -122,22 +122,30 @@ def list_sessions():
         try:
             with open(f, "r", encoding="utf-8") as fp:
                 d = json.load(fp)
+                hist = d.get("history", [])
+                if not hist:
+                    continue
                 sessions_list.append({
                     "id": d.get("id", f.stem),
                     "title": d.get("title", "Chat Session"),
-                    "updated_at": d.get("updated_at", "")
+                    "updated_at": d.get("updated_at", ""),
+                    "message_count": len(hist),
                 })
         except Exception:
             pass
-    # Also include in-memory sessions not yet persisted (excluding incognito)
+    # Also include in-memory sessions that actually have messages (excluding incognito and empty drafts)
     for s_id, s_data in _sessions.items():
         if s_data.get("is_incognito") or s_id.startswith("incognito_"):
+            continue
+        hist = s_data.get("history", [])
+        if not hist:
             continue
         if not any(item["id"] == s_id for item in sessions_list):
             sessions_list.append({
                 "id": s_id,
                 "title": s_data.get("title", "New Chat"),
-                "updated_at": s_data.get("created_at", "")
+                "updated_at": s_data.get("created_at", ""),
+                "message_count": len(hist),
             })
     # Sort latest first
     sessions_list.sort(key=lambda x: x.get("updated_at", ""), reverse=True)

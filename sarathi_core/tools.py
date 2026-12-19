@@ -1040,7 +1040,7 @@ def delegate_tasks(
                 target_workdir = str(wt_dir)
 
             child_engine = SarathiEngine()
-            child_engine.initialize()
+            child_engine.initialize(quiet=True)
             child_engine.active_provider = engine.active_provider
             child_engine.model_name = engine.model_name
             child_engine.base_url = engine.base_url

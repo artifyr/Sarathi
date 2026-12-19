@@ -3090,10 +3090,16 @@
             }
         } catch (e) { openTabs = []; }
 
-        if (!Array.isArray(openTabs) || openTabs.length === 0) {
-            openTabs = [{ id: currentSessionId, title: 'New chat' }];
-        } else if (!openTabs.some(t => t.id === currentSessionId)) {
-            openTabs.unshift({ id: currentSessionId, title: 'New chat' });
+        if (!Array.isArray(openTabs)) {
+            openTabs = [];
+        }
+        // Do NOT auto-open a new chat tab on refresh when no tabs are open
+        if (openTabs.length === 0) {
+            currentSessionId = null;
+            localStorage.removeItem('sarathi_active_session_id');
+        } else if (!currentSessionId || !openTabs.some(t => t.id === currentSessionId)) {
+            currentSessionId = openTabs[openTabs.length - 1].id;
+            localStorage.setItem('sarathi_active_session_id', currentSessionId);
         }
         saveOpenTabs();
 
@@ -3268,6 +3274,9 @@
         let reconnectTimeout = null;
 
         function connectWebSocket() {
+            if (!currentSessionId) {
+                return;
+            }
             if (reconnectTimeout) {
                 clearTimeout(reconnectTimeout);
                 reconnectTimeout = null;
@@ -3469,7 +3478,7 @@
             try {
                 const res = await fetch('/api/sessions');
                 const data = await res.json();
-                const list = data.sessions || [];
+                const list = (data.sessions || []).filter(s => s && s.id && s.title);
                 const container = document.getElementById('session-list-container');
                 
                 const signature = list.map(s => `${s.id}:${s.title}`).join('|') + `|curr:${currentSessionId}`;
@@ -3653,22 +3662,33 @@
         }
 
         async function deleteSession(sessId, ev) {
-            ev.stopPropagation();
-            if (confirm("Delete this conversation history?")) {
-                await fetch(`/api/sessions/${sessId}`, { method: 'DELETE' });
-                closeTab(sessId);
-                fetchSessions();
+            if (ev) ev.stopPropagation();
+            if (!confirm("Delete this conversation history?")) return;
+            try {
+                await fetch(`/api/sessions/${encodeURIComponent(sessId)}`, { method: 'DELETE' });
+            } catch (e) {}
+            _lastSessionListSignature = '';
+            openTabs = openTabs.filter(t => t.id !== sessId);
+            saveOpenTabs();
+            if (currentSessionId === sessId) {
+                if (openTabs.length === 0) {
+                    currentSessionId = null;
+                    localStorage.removeItem('sarathi_active_session_id');
+                    renderTabs();
+                    showMainEmptyState();
+                } else {
+                    const nextTab = openTabs[openTabs.length - 1];
+                    renderTabs();
+                    switchSession(nextTab.id);
+                }
+            } else {
+                renderTabs();
             }
+            await fetchSessions();
         }
 
         function resetMessagesToSplash() {
-            const container = document.getElementById('messages');
-            container.innerHTML = `
-                <div class="welcome-splash" id="welcome-splash">
-                    <div class="welcome-title">Hello there</div>
-                    <div class="welcome-subtitle">Type a message or upload files to get started</div>
-                </div>
-            `;
+            showMainEmptyState();
             currentAssistantBody = null;
             currentAssistantRaw = '';
             currentAssistantRow = null;
@@ -3833,11 +3853,32 @@
 
             if (!text || !ws || ws.readyState !== WebSocket.OPEN) return;
 
+            const hasActiveModel = Boolean(
+                (typeof activeModelName !== 'undefined' && activeModelName && activeModelName !== 'Not loaded') ||
+                (typeof currentModelName !== 'undefined' && currentModelName)
+            );
+            const generateShortTitle = (raw) => {
+                const cleaned = String(raw || '')
+                    .replace(/\[Attached File:[^\]]*\]/g, '')
+                    .replace(/[@/](?:map|repo|diff|plan|build|subagent|model|mcp|schedule|incognito|temp)\b/gi, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                if (!cleaned) return 'New chat';
+                const words = cleaned.split(' ').slice(0, 5).join(' ');
+                return words.length > 32 ? words.slice(0, 32).trim() + '…' : words;
+            };
+            const autoTitle = hasActiveModel ? generateShortTitle(text) : 'New chat';
+
             if (!currentSessionId || openTabs.length === 0) {
                 currentSessionId = 'sess_' + Math.random().toString(36).substring(2, 12);
                 localStorage.setItem('sarathi_active_session_id', currentSessionId);
-                openTabs.push({ id: currentSessionId, title: text.substring(0, 28) });
+                openTabs.push({ id: currentSessionId, title: autoTitle });
                 renderTabs();
+            } else {
+                const curTab = openTabs.find(t => t.id === currentSessionId);
+                if (curTab && (curTab.title === 'New chat' || curTab.title === 'Chat') && autoTitle !== 'New chat') {
+                    updateTabTitle(currentSessionId, autoTitle);
+                }
             }
 
             hideWelcomeSplash();
