@@ -416,6 +416,27 @@ def read_file(engine, file_path: str) -> str:
     compressed_content = tiny_juice.compress_context_file(sanitized_content, max_chars=8000)
     return f"--- Content of {valid_path.name} ---\n{compressed_content}"
 
+def _format_lsp_suffix(engine, valid_path: Path) -> str:
+    """Queries optional stdio LSP diagnostics after file edits with a short timeout."""
+    cfg = getattr(engine, "config", {}) or {}
+    lsp_cfg = cfg.get("lsp", {}) if isinstance(cfg, dict) else {}
+    if lsp_cfg.get("enabled", True) is False:
+        return ""
+    try:
+        from sarathi_core.lsp import get_diagnostics_for_file
+        timeout = float(lsp_cfg.get("timeout_seconds", 2.0))
+        diags = get_diagnostics_for_file(
+            str(valid_path),
+            workspace_root=str(engine.guardrail.working_dir),
+            timeout_seconds=timeout,
+        )
+        if diags:
+            return "\n\nLSP Diagnostics:\n" + "\n".join(diags)
+    except Exception:
+        pass
+    return ""
+
+
 def write_file(engine, file_path: str, content: str, overwrite: bool = False) -> str:
     """Creates a new file or overwrites an existing file if explicitly specified."""
     valid_path = engine.guardrail.validate_path(file_path, write_mode=True)
@@ -432,7 +453,7 @@ def write_file(engine, file_path: str, content: str, overwrite: bool = False) ->
     backup_msg = _create_backup(engine, valid_path)
     with open(valid_path, "w", encoding="utf-8") as f:
         f.write(content)
-    return f"Successfully written '{valid_path.name}'. ({backup_msg})"
+    return f"Successfully written '{valid_path.name}'. ({backup_msg})" + _format_lsp_suffix(engine, valid_path)
 
 def replace_file_content(engine, file_path: str, target_content: str, replacement_content: str) -> str:
     """Surgical in-place text replacement tool for precise code editing without rewriting whole files."""
@@ -496,7 +517,7 @@ def replace_file_content(engine, file_path: str, target_content: str, replacemen
     with open(valid_path, "w", encoding="utf-8") as f:
         f.write(new_text)
 
-    return f"Successfully replaced target content in '{valid_path.name}'. ({backup_msg})"
+    return f"Successfully replaced target content in '{valid_path.name}'. ({backup_msg})" + _format_lsp_suffix(engine, valid_path)
 
 def run_command(engine, command: str, cwd: str = "", timeout_seconds: int = 45) -> str:
     """Executes a terminal/shell command within the permitted working directory and returns compressed output."""
