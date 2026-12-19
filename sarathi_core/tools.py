@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import time
 import shutil
@@ -26,8 +27,14 @@ class SearchMemoryInput(BaseModel):
     limit: int = Field(default=5, validation_alias=AliasChoices("limit", "n", "max_results"), description="Maximum number of historical records to return.")
 
 class CreateSkillInput(BaseModel):
-    skill_name: str = Field(description="Unique alphanumeric name for the skill (e.g. 'kubernetes_triage').")
+    skill_name: str = Field(description="Unique lowercase alphanumeric name for the skill (e.g. 'kubernetes_triage', matching ^[a-z0-9_-]+$).")
     instructions_markdown: str = Field(description="Complete step-by-step instructions written in markdown.")
+    description: str = Field(default="", description="Concise 1-line description for progressive disclosure frontmatter.")
+
+class UpdateSkillInput(BaseModel):
+    skill_name: str = Field(description="Existing lowercase skill name to update (matching ^[a-z0-9_-]+$).")
+    instructions_markdown: str = Field(description="Updated markdown instructions for the skill.")
+    description: Optional[str] = Field(default=None, description="Optional updated 1-line description for YAML frontmatter.")
 
 class CreateToolInput(BaseModel):
     tool_name: str = Field(description="Name of the Python tool file (e.g. 'fetch_metrics').")
@@ -179,29 +186,191 @@ def search_memory(engine, query: str, limit: int = 5) -> str:
         formatted.append(f"--- [{role_label}] (Source: {source_label} | RRF Score: {rrf:.4f}):\n  Snippet: {r.get('snippet', '')}")
     return f"Hybrid RAG (FTS5 + Vector RRF) Results for '{query}':\n" + "\n\n".join(formatted)
 
-def create_skill(engine, skill_name: str, instructions_markdown: str) -> str:
-    path = os.path.join(engine.config["paths"]["skills_dir"], f"{skill_name}.md")
-    valid_path = engine.guardrail.validate_path(path, write_mode=True)
+_SKILL_NAME_PATTERN = re.compile(r"^[a-z0-9_-]+$")
+
+
+def _resolve_skill_path(engine, skill_name: str) -> Path:
+    """
+    Strictly validates `skill_name` (^[a-z0-9_-]+$) and resolves it strictly inside
+    `skills_dir`, preventing path traversal payloads like '../../config' or '../SOUL'.
+    """
+    clean_name = str(skill_name or "").strip().lower()
+    if clean_name.endswith(".md"):
+        clean_name = clean_name[:-3]
+    if not clean_name or not _SKILL_NAME_PATTERN.match(clean_name):
+        raise ValueError(
+            f"Invalid skill name '{skill_name}'. Use only lowercase letters, digits, underscores, and hyphens (^[a-z0-9_-]+$)."
+        )
+
+    skills_dir = Path(engine.config["paths"]["skills_dir"]).resolve()
+    target = (skills_dir / f"{clean_name}.md").resolve()
+    try:
+        target.relative_to(skills_dir)
+    except ValueError:
+        raise ValueError(f"Path traversal blocked for skill '{skill_name}'.")
+    return target
+
+
+def parse_skill_frontmatter(raw_text: str, fallback_name: str = "") -> Dict[str, str]:
+    """
+    Parses agentskills.io YAML frontmatter (`name` and `description`) from a skill markdown file.
+    Gracefully handles missing, empty, or malformed YAML frontmatter without raising.
+    """
+    import yaml
+
+    text = raw_text or ""
+    name = fallback_name
+    description = ""
+    body = text
+
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            fm_raw, body_raw = parts[1], parts[2]
+            body = body_raw.lstrip("\r\n")
+            try:
+                parsed = yaml.safe_load(fm_raw)
+                if isinstance(parsed, dict):
+                    if parsed.get("name"):
+                        name = str(parsed["name"]).strip()
+                    if parsed.get("description"):
+                        description = " ".join(str(parsed["description"]).split())
+            except Exception:
+                # Malformed YAML frontmatter: fall back gracefully
+                pass
+
+    if not description:
+        for line in body.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                candidate = stripped.lstrip("#").strip()
+                if candidate:
+                    description = candidate
+                    break
+            else:
+                description = stripped[:120]
+                break
+
+    if not description:
+        description = "Custom Sarathi workflow skill."
+
+    return {
+        "name": name or fallback_name,
+        "description": description[:160],
+        "body": body,
+    }
+
+
+def _format_skill_markdown(skill_name: str, instructions_markdown: str, description: str = "") -> str:
+    """Ensures agentskills.io YAML frontmatter (`name` and `description`) is present."""
+    raw = str(instructions_markdown or "")
+    if raw.lstrip().startswith("---"):
+        meta = parse_skill_frontmatter(raw, fallback_name=skill_name)
+        if not description:
+            return raw
+        desc_clean = " ".join(str(description).split())
+        return f"---\nname: {skill_name}\ndescription: {desc_clean}\n---\n\n{meta['body'].lstrip()}"
+
+    meta = parse_skill_frontmatter(raw, fallback_name=skill_name)
+    desc_clean = " ".join(str(description or meta["description"]).split())
+    return f"---\nname: {skill_name}\ndescription: {desc_clean}\n---\n\n{raw.lstrip()}"
+
+
+def get_skill_index_block(engine) -> str:
+    """
+    Returns a deterministically sorted, compact progressive-disclosure index of available skills
+    (name + 1-line description only) to minimize token overhead in the system prompt.
+    """
+    skills_dir = Path(engine.config["paths"]["skills_dir"])
+    if not skills_dir.exists() or not skills_dir.is_dir():
+        return "- None"
+
+    entries = []
+    for fname in sorted(os.listdir(skills_dir)):
+        if not fname.endswith(".md"):
+            continue
+        stem = fname[:-3]
+        fpath = skills_dir / fname
+        try:
+            raw = fpath.read_text(encoding="utf-8", errors="replace")
+            meta = parse_skill_frontmatter(raw, fallback_name=stem)
+            entries.append((stem.lower(), f"- `{stem}`: {meta['description']}"))
+        except Exception:
+            entries.append((stem.lower(), f"- `{stem}`: Custom Sarathi workflow skill."))
+
+    if not entries:
+        return "- None"
+    entries.sort(key=lambda pair: pair[0])
+    return "\n".join(line for _, line in entries)
+
+
+def create_skill(engine, skill_name: str, instructions_markdown: str, description: str = "") -> str:
+    try:
+        target_path = _resolve_skill_path(engine, skill_name)
+        valid_path = engine.guardrail.validate_path(str(target_path), write_mode=True)
+    except Exception as e:
+        return f"Error: {e}"
+
+    os.makedirs(valid_path.parent, exist_ok=True)
     _create_backup(engine, valid_path)
-    
+    clean_name = valid_path.stem
+    formatted = _format_skill_markdown(clean_name, instructions_markdown, description=description)
+
     with open(valid_path, "w", encoding="utf-8") as f:
-        f.write(instructions_markdown)
-    return f"Skill '{skill_name}' successfully created/updated at {valid_path}"
+        f.write(formatted)
+    return f"Skill '{clean_name}' successfully created/updated at {valid_path}"
+
+
+def update_skill(engine, skill_name: str, instructions_markdown: str, description: Optional[str] = None) -> str:
+    try:
+        target_path = _resolve_skill_path(engine, skill_name)
+        valid_path = engine.guardrail.validate_path(str(target_path), write_mode=True)
+    except Exception as e:
+        return f"Error: {e}"
+
+    if not valid_path.is_file():
+        return f"Error: Skill '{skill_name}' does not exist. Use create_skill to create it."
+
+    _create_backup(engine, valid_path)
+    clean_name = valid_path.stem
+    effective_desc = description
+    if effective_desc is None:
+        try:
+            existing_raw = valid_path.read_text(encoding="utf-8", errors="replace")
+            existing_meta = parse_skill_frontmatter(existing_raw, fallback_name=clean_name)
+            effective_desc = existing_meta.get("description", "")
+        except Exception:
+            effective_desc = ""
+
+    formatted = _format_skill_markdown(clean_name, instructions_markdown, description=effective_desc or "")
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(formatted)
+    return f"Skill '{clean_name}' successfully updated at {valid_path}"
+
 
 def list_skills(engine) -> str:
-    skills_dir = engine.config["paths"]["skills_dir"]
-    if not os.path.exists(skills_dir):
+    skills_dir = Path(engine.config["paths"]["skills_dir"])
+    if not skills_dir.exists():
         return "No skills directory found."
-    files = [f.replace(".md", "") for f in os.listdir(skills_dir) if f.endswith(".md")]
-    return f"Available Sarathi Skills: {', '.join(files)}" if files else "No custom skills created yet."
+    index_block = get_skill_index_block(engine)
+    if index_block == "- None":
+        return "No custom skills created yet."
+    return "Available Sarathi Skills:\n" + index_block
+
 
 def read_skill(engine, skill_name: str) -> str:
-    path = os.path.join(engine.config["paths"]["skills_dir"], f"{skill_name}.md")
-    valid_path = engine.guardrail.validate_path(path)
+    try:
+        target_path = _resolve_skill_path(engine, skill_name)
+        valid_path = engine.guardrail.validate_path(str(target_path))
+    except Exception as e:
+        return f"Error: {e}"
+
     if not valid_path.is_file():
         return f"Error: Skill '{skill_name}' does not exist."
-    with open(valid_path, "r", encoding="utf-8") as f:
-        return f"--- SKILL PROCEDURE: {skill_name} ---\n" + f.read()
+    with open(valid_path, "r", encoding="utf-8", errors="replace") as f:
+        return f"--- SKILL PROCEDURE: {valid_path.stem} ---\n" + f.read()
 
 def create_dynamic_tool(engine, tool_name: str, description: str, python_code: str) -> str:
     tool_file = os.path.join(engine.config["paths"]["custom_tools_dir"], f"{tool_name}.py")

@@ -67,7 +67,21 @@ Sarathi includes a fast, dark-mode WebUI dashboard (`sarathi.py --ui` or `/ui` f
 - Python 3.10+ (tested on Python 3.10, 3.11, 3.12)
 - A local LLM runner (e.g. `llama-server`, `ollama`) **OR** a free Puter auth token **OR** an API key for OpenRouter, Groq, Gemini, or OpenAI.
 
-### 2. Setup Virtual Environment
+### 2. Install Sarathi
+
+**Quick One-Line Install (Recommended):**
+```bash
+# Editable install (from repo root)
+pip install -e .
+
+# Or install globally as an isolated CLI tool with uv
+uv tool install .
+
+# Launch from anywhere
+sarathi
+```
+
+**Or Manual Virtual Environment Setup:**
 
 **Windows (PowerShell):**
 ```powershell

@@ -15,7 +15,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from sarathi_core.config_manager import load_config, save_config
+from sarathi_core.config_manager import load_config, save_config, get_package_root
 from sarathi_core.guardrail import SarathiGuardrail, SecurityGuardrailError
 from sarathi_core.ingestion import UniversalIngestionEngine
 from sarathi_core.memory import MemorySearchManager
@@ -32,10 +32,10 @@ from sarathi_core.tool_parser import (
     clean_model_output_for_display
 )
 from sarathi_core.tools import (
-    update_memory, clear_memory, search_memory, create_skill, create_dynamic_tool,
+    update_memory, clear_memory, search_memory, create_skill, update_skill, create_dynamic_tool,
     list_files, read_file, write_file, replace_file_content, run_command, set_cwd, get_runtime_info, firecrawl_web_search, browse_page,
-    delegate_task, delegate_tasks, execute_code, list_skills, read_skill, get_repo_map, cyl_to_gb, gb_to_cyl,
-    SaveMemoryInput, ClearMemoryInput, SearchMemoryInput, CreateSkillInput, CreateToolInput,
+    delegate_task, delegate_tasks, execute_code, list_skills, read_skill, get_skill_index_block, get_repo_map, cyl_to_gb, gb_to_cyl,
+    SaveMemoryInput, ClearMemoryInput, SearchMemoryInput, CreateSkillInput, UpdateSkillInput, CreateToolInput,
     ListFilesInput, ReadFileInput, WriteFileInput, ReplaceFileContentInput, RunCommandInput, SetCwdInput, RuntimeInfoInput, WebSearchInput, BrowsePageInput,
     DelegateTaskInput, DelegateTasksInput, ExecuteCodeInput, ListSkillsInput, ReadSkillInput, GetRepoMapInput, CylToGbInput, GbToCylInput
 )
@@ -271,12 +271,17 @@ class SarathiEngine:
         )
 
     def load_soul(self) -> str:
-        if os.path.exists(self.soul_file):
-            try:
-                with open(self.soul_file, "r", encoding="utf-8") as f:
-                    return f.read().strip()
-            except Exception:
-                pass
+        candidates = [
+            Path(self.soul_file),
+            get_package_root() / "sarathi_memory" / "SOUL.md",
+            get_package_root() / "SOUL.md",
+        ]
+        for candidate in candidates:
+            if candidate.exists() and candidate.is_file():
+                try:
+                    return candidate.read_text(encoding="utf-8", errors="replace").strip()
+                except Exception:
+                    pass
         return "You are Sarathi, a highly capable, autonomous universal systems co-pilot and engineering assistant."
 
     def initialize(self):
@@ -295,7 +300,8 @@ class SarathiEngine:
         self.register_tool("update_memory", "Saves key-value facts persistently.", SaveMemoryInput, lambda **kw: update_memory(self, **kw))
         self.register_tool("clear_memory", "Clears all learned system facts or a specific memory key.", ClearMemoryInput, lambda **kw: clear_memory(self, **kw))
         self.register_tool("search_memory", "Searches past interactions and long-term memory via FTS5.", SearchMemoryInput, lambda **kw: search_memory(self, **kw))
-        self.register_tool("create_skill", "Creates a reusable markdown skill workflow.", CreateSkillInput, lambda **kw: create_skill(self, **kw))
+        self.register_tool("create_skill", "Creates a reusable agentskills.io markdown skill workflow.", CreateSkillInput, lambda **kw: create_skill(self, **kw))
+        self.register_tool("update_skill", "Updates an existing agentskills.io markdown skill workflow.", UpdateSkillInput, lambda **kw: update_skill(self, **kw))
         self.register_tool("create_dynamic_tool", "Creates executable Python tool.", CreateToolInput, lambda **kw: create_dynamic_tool(self, **kw))
         self.register_tool("list_files", "Lists directory files safely inside CWD.", ListFilesInput, lambda **kw: list_files(self, **kw))
         self.register_tool("read_file", "Reads file content safely (e.g., config.yaml, SOUL.md, MEMORY.md, USER.md).", ReadFileInput, lambda **kw: read_file(self, **kw))
@@ -759,7 +765,12 @@ class SarathiEngine:
             dynamic_suffix += f"--- USER CUSTOM SYSTEM MESSAGE ---\n{custom_sys}\n\n"
         if project_context:
             dynamic_suffix += f"--- AUTO-LOADED PROJECT & CURATED CONTEXT ---\n{project_context}\n\n"
-        dynamic_suffix += f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n"
+        skills_index = get_skill_index_block(self)
+        dynamic_suffix += f"DYNAMIC LOADED TOOLS (ON-DEMAND):\n{tools_block}\n\n"
+        dynamic_suffix += (
+            "AVAILABLE SKILLS (PROGRESSIVE DISCLOSURE — call `read_skill` to load full instructions):\n"
+            f"{skills_index}\n"
+        )
 
         return static_prefix + dynamic_suffix
 
@@ -775,6 +786,7 @@ class SarathiEngine:
                 "replace_file_content",
                 "execute_code",
                 "create_skill",
+                "update_skill",
                 "create_dynamic_tool",
                 "update_memory",
                 "clear_memory",

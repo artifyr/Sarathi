@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sarathi-ai"
+version = "0.4.0"
+description = "Autonomous local-first technical systems co-pilot with TUI, WebUI, MCP, Hybrid RAG, Guardrails, and Multi-Model Subagents."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "openai>=1.12.0",
+    "pydantic>=2.0.0",
+    "psutil>=5.9.0",
+    "pyyaml>=6.0.1",
+    "rich>=13.7.0",
+    "prompt_toolkit>=3.0.0",
+    "langchain>=0.2.0",
+    "langchain-community>=0.2.0",
+    "langchain-text-splitters>=0.2.0",
+    "langchain-chroma>=0.1.0",
+    "fastembed>=0.2.0",
+    "pypdf>=4.0.0",
+    "docx2txt>=0.8",
+    "unstructured>=0.12.0",
+    "requests>=2.31.0",
+    "duckduckgo_search>=6.0.0",
+    "fastapi>=0.110.0",
+    "uvicorn>=0.29.0",
+]
+
+[project.scripts]
+sarathi = "sarathi:main"
+
+[tool.setuptools]
+py-modules = ["sarathi"]
+
+[tool.setuptools.packages.find]
+include = ["sarathi_core*", "sarathi_gateway*", "mcp_servers*"]
+exclude = ["tests*", "docs*", "tempdocs*", "antiexport*"]
+
+[tool.setuptools.package-data]
+sarathi_gateway = ["static/*"]

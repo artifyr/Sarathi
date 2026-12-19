@@ -1,7 +1,14 @@
 import os
+from pathlib import Path
 import yaml
 
+PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = "config.yaml"
+
+
+def get_package_root() -> Path:
+    """Returns the installed Sarathi package/repo root directory."""
+    return PACKAGE_ROOT
 
 DEFAULT_CONFIG = {
     "server": {
