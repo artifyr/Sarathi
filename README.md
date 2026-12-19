@@ -20,34 +20,15 @@
 
 ## Key Capabilities
 
-- **Intelligent TUI & Status Gauge**: Built with `Rich` & `prompt_toolkit`. Displays real-time uptime, token usage, dynamic context fill gauge, and active provider badge.
-- **Dynamic Interactive Model Selector (`/model`)**:
-  - Unified model list with smooth, in-place terminal rendering powered by `rich.live`.
-  - Arrow key and PageUp/PageDown navigation with real-time keyword filtering.
-  - One-tap selection with `Enter` or `Spacebar`.
-  - Supports 460+ models across OpenRouter, FreeLLM / NVIDIA NIM endpoints, Google Gemini, Groq, xAI Grok, OpenAI, local servers, Ollama tunnels, and local Strata deployments.
-  - Interactive API key setup: prompts and securely persists missing API keys to `config.yaml` on first use.
-- **TinyJuice Token & Context Optimization Engine**:
-  - Automatically compresses all tool outputs, error traces, and attached files before they enter the model context.
-  - Truncates verbose intermediate log dumps while preserving key headers and tail execution status.
-  - Collapses redundant whitespace and strips unnecessary code comments while keeping compiler and linter directives intact.
-  - Integrates with the `/compress [force]` command to compact conversation history and reduce token overhead by 30% to 50%.
-- **Dynamic Tool Calling & Auto-Alias Parsing**:
-  - Formats tool calling schemas for both local and cloud models.
-  - Robust Pydantic argument resolution with fuzzy alias mapping (e.g., `file_path`, `path`, `filepath`, `filename`).
-  - Includes autonomous `set_cwd` capability allowing the model to dynamically update the active working directory and security guardrail boundary in response to natural language commands.
-- **Full-Text Persistent Memory (`/memory`)**:
-  - SQLite FTS5 database storing indexed conversation turns and system facts.
-  - Curated markdown profiles in `sarathi_memory/`: `SOUL.md` (persona & core rules), `USER.md` (preferences), and `MEMORY.md` (persistent facts).
-- **Model Context Protocol (MCP) Support (`/mcp`)**:
-  - Connects to stdio MCP servers on-demand.
-  - Bundled with `git_inspector` (repo status, commit logs, branches), `system_monitor` (CPU/RAM telemetry, disk usage), and configurable external MCP tools (such as `strata_mcp`).
-- **RAG & Drag-and-Drop Ingestion (`/ingest`)**:
-  - Drag and drop documents (PDF, DOCX, TXT, MD, code) directly into the terminal prompt to vectorize into ChromaDB using FastEmbed embeddings.
-- **Custom Skills & Python Tools (`/skills`, `/tools`)**:
-  - Write and execute automated workflows and dynamic python tools saved directly to `sarathi_memory/`.
-- **Context Compaction & Session Reset (`/compress`, `/new`, `/clear`)**:
-  - Compresses message history to reclaim context window tokens when approaching threshold limits.
+- **460+ Models & Multi-Model Subagents (`/model`, `/subagent`)**: Switch seamlessly between local (`llama-server`, `ollama`, Strata) and cloud (OpenRouter, Groq, Gemini, Grok, OpenAI) models. Run parallel subagents (`delegate_tasks`) with optional **git worktree isolation**.
+- **Safety, Plan Mode & Checkpoints (`/plan`, `/build`, `/rollback`)**: Read-only `/plan` mode, auto-saved git checkpoints with `/rollback`, Tirith HITL approvals, secret redaction, and persistent `audit.log`.
+- **Sandboxed Execution & LSP (`execute_code`, `lsp.py`)**: Isolated Python sandbox with strict env-var allowlisting, timeout process-tree cleanup, and optional Docker backend. Automatic post-edit LSP diagnostics (`pyright`, `typescript-language-server`).
+- **Codebase Intelligence & KV Cache Lock (`@map`, `get_repo_map`)**: Compact AST repo-map indexing and deterministic static system prompt prefixes for maximum local KV cache hit rates.
+- **TinyJuice Context Optimization (`/compress`)**: Compresses verbose logs, strips redundant comments, masks leaked credentials, and compacts history to cut token overhead.
+- **Hybrid Memory & Background Curation (`/memory`, `/ingest`)**: SQLite FTS5 + FastEmbed ChromaDB RAG, drag-and-drop document ingestion, and `/incognito`-safe memory deduplication.
+- **Self-Improving Skills (`agentskills.io`)**: `create_skill`, `update_skill`, and `read_skill` with YAML frontmatter and progressive disclosure prompt indexing.
+- **Bidirectional MCP (`/mcp`, `sarathi_server.py`)**: On-demand stdio MCP client (bundled with `context7`, `sequential-thinking`, `playwright`, `git_inspector`, `system_monitor`) **and** MCP server mode exposing `sarathi_delegate`.
+- **Scheduling & Remote Gateways (`/schedule`)**: In-process cron scheduler plus optional `Telegram`, `Discord`, and `Slack` adapters with strict user allowlists and single-use HITL approval nonces.
 
 ---
 
