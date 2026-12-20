@@ -631,9 +631,9 @@ def cmd_subagent(engine, args: str, render_header_fn):
             console.print("\n[bold yellow]Usage:[/] /swarm run <task description>\n")
             return
         task_prompt = " ".join(parts[1:])
-        console.print(f"\n[bold cyan][*] Spawning subagent for task: {task_prompt}[/bold cyan]")
-        from sarathi_core.tools import delegate_task
-        res = delegate_task(engine, task=task_prompt)
+        console.print(f"\n[bold cyan][*] Spawning Manager Swarm for task: {task_prompt}[/bold cyan]")
+        from sarathi_core.tools import delegate_tasks
+        res = delegate_tasks(engine, goal=task_prompt, manager=True)
         console.print(f"\n{res}\n")
 
     else:

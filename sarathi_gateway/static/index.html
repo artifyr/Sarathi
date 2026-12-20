@@ -5064,13 +5064,17 @@
             const doneCount = workers.filter(w => w.status === 'completed' || w.status === 'failed').length;
             const rowsHtml = workers.map((w, i) => {
                 const idxStr = String(w.index || i + 1).padStart(2, '0');
-                const subText = w.objective || w.current_tool || w.detail || 'Working...';
+                const subText = w.current_tool && w.status === 'running' ? `[${w.current_tool}] ${w.detail || w.objective || 'Working...'}` : (w.objective || w.current_tool || w.detail || 'Working...');
+                const roleChip = w.role
+                    ? `<span style="font-size:0.63rem;padding:1px 7px;border-radius:6px;background:${w.role === 'Manager' ? 'rgba(251,191,36,0.14)' : 'rgba(255,255,255,0.06)'};color:${w.role === 'Manager' ? '#fcd34d' : '#a1a1aa'};font-weight:500;white-space:nowrap;">${escapeHtml(w.role)}</span>`
+                    : '';
                 return `
                     <div class="inline-swarm-row" onclick="selectSwarmWorker('${escapeHtml(w.id)}', true)">
                         <div class="inline-swarm-row-top">
                             <span style="display:flex;align-items:center;gap:7px;min-width:0;">
-                                <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:rgba(125,211,252,0.12);color:#7dd3fc;font-size:0.65rem;font-weight:700;flex-shrink:0;">${idxStr}</span>
+                                <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:${w.role === 'Manager' ? 'rgba(251,191,36,0.18)' : 'rgba(125,211,252,0.12)'};color:${w.role === 'Manager' ? '#fcd34d' : '#7dd3fc'};font-size:0.65rem;font-weight:700;flex-shrink:0;">${idxStr}</span>
                                 <span style="font-weight:600;color:#f4f4f5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(w.label || 'Subagent')}</span>
+                                ${roleChip}
                             </span>
                             <span style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
                                 <span class="swarm-status-pill ${escapeHtml(w.status || 'queued')}">${escapeHtml(w.status || 'queued')}</span>
@@ -5165,7 +5169,7 @@
                                 <div class="swarm-worker-card ${isSel ? 'selected' : ''}" onclick="selectSwarmWorker('${escapeHtml(w.id)}', true)">
                                     <div class="swarm-worker-top">
                                         <span class="swarm-avatar">${idxStr}</span>
-                                        <span class="swarm-worker-name">${escapeHtml(w.label || 'Subagent')}</span>
+                                        <span class="swarm-worker-name">${escapeHtml(w.label || 'Subagent')}${w.role && w.role !== w.label ? ` · ${escapeHtml(w.role)}` : ''}</span>
                                         <span class="swarm-status-pill ${escapeHtml(w.status || 'queued')}">${escapeHtml(w.status || 'queued')}</span>
                                     </div>
                                     <div class="swarm-worker-model">${escapeHtml(w.model || 'inherit')} · ${escapeHtml(w.provider || 'local')}</div>
@@ -5183,7 +5187,7 @@
                     <div class="swarm-inspector-box">
                         <div class="swarm-inspector-label">Worker</div>
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                            <strong style="font-size:0.86rem;color:#f4f4f5;">${escapeHtml(selected.label || 'Subagent')}</strong>
+                            <strong style="font-size:0.86rem;color:#f4f4f5;">${escapeHtml(selected.label || 'Subagent')}${selected.role && selected.role !== selected.label ? ` (${escapeHtml(selected.role)})` : ''}</strong>
                             <span class="swarm-status-pill ${escapeHtml(selected.status || 'queued')}">${escapeHtml(selected.status || 'queued')}</span>
                         </div>
                         <div style="font-size:0.72rem;color:#a1a1aa;margin-top:4px;">${escapeHtml(selected.model || 'inherit')} · ${escapeHtml(selected.provider || 'local')}${selected.worktree_branch ? ` · <code>${escapeHtml(selected.worktree_branch)}</code>` : ''}</div>

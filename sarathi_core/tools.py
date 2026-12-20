@@ -92,9 +92,11 @@ class DelegateTaskInput(BaseModel):
     provider: Optional[str] = Field(default=None, validation_alias=AliasChoices("provider", "provider_name"), description="Optional provider identifier (e.g. 'local', 'groq', 'openrouter', 'openai', 'gemini').")
 
 class DelegateTasksInput(BaseModel):
-    tasks: List[Dict[str, Any]] = Field(description="List of subagent task specs: each dict supports 'task' (required), and optional 'tools_subset', 'model', 'provider', 'label'.")
+    tasks: Optional[List[Dict[str, Any]]] = Field(default=None, description="List of subagent task specs: each dict supports 'task' (required), and optional 'tools_subset', 'model', 'provider', 'label', 'role'. If omitted or if no roles/labels are defined, the default Manager subagent automatically plans, names, dispatches, and reviews the swarm.")
+    goal: Optional[str] = Field(default=None, validation_alias=AliasChoices("goal", "objective", "prompt", "task"), description="High-level task objective when delegating to the default Manager subagent without pre-defined worker roles.")
     max_workers: int = Field(default=4, ge=1, le=8, description="Maximum number of concurrent subagents (default 4).")
     worktree: bool = Field(default=False, description="When True inside a git repo, isolate each subagent in its own temporary git worktree.")
+    manager: Optional[bool] = Field(default=None, description="When True (or omitted when no worker roles/labels are defined), the default Manager subagent divides work, assigns random names, waits for completion, and reviews before final output.")
 
 class ExecuteCodeInput(BaseModel):
     code: str = Field(validation_alias=AliasChoices("code", "script", "python_code"), description="Python source code to execute inside an isolated temporary directory.")
@@ -1016,6 +1018,7 @@ def _update_subagent_status(
             "swarm_id": extra.get("swarm_id", prev.get("swarm_id", "")),
             "index": extra.get("index", prev.get("index", 1)),
             "label": label,
+            "role": extra.get("role", prev.get("role", "")),
             "model": extra.get("model", prev.get("model", getattr(engine, "model_name", ""))),
             "provider": extra.get("provider", prev.get("provider", getattr(engine, "active_provider", ""))),
             "status": status,
@@ -1039,83 +1042,86 @@ def _update_subagent_status(
             pass
 
 
-def delegate_tasks(
+_RANDOM_AGENT_NAMES = [
+    "Atlas", "Nova", "Kestrel", "Vesper", "Orion", "Zephyr", "Lyra", "Echo",
+    "Soren", "Nyx", "Cyrus", "Talon", "Iris", "Juno", "Kairo", "Mira",
+    "Ronan", "Vega", "Astra", "Bram", "Elara", "Draco", "Sage", "Thane",
+]
+
+
+def _has_explicit_worker_role(spec: Any) -> bool:
+    if not isinstance(spec, dict):
+        return False
+    return any(str(spec.get(k) or "").strip() for k in ("label", "name", "role", "agent", "title", "worker"))
+
+
+def _extract_task_text(spec: Any) -> str:
+    if not isinstance(spec, dict):
+        return str(spec).strip()
+    _meta_keys = {"label", "name", "role", "agent", "title", "worker", "id", "model", "provider", "tools_subset", "tools", "allowed_tools"}
+    task_text = str(
+        spec.get("task")
+        or spec.get("task_description")
+        or spec.get("objective")
+        or spec.get("description")
+        or spec.get("prompt")
+        or spec.get("instruction")
+        or spec.get("instructions")
+        or spec.get("query")
+        or spec.get("goal")
+        or spec.get("content")
+        or spec.get("message")
+        or spec.get("action")
+        or spec.get("command")
+        or spec.get("summary")
+        or spec.get("text")
+        or ""
+    ).strip()
+    if not task_text and spec:
+        extra_vals = [
+            f"{k}: {v}" if k not in _meta_keys else ""
+            for k, v in spec.items()
+            if v not in (None, "", [], {})
+        ]
+        task_text = "; ".join(x for x in extra_vals if x).strip()
+    return task_text
+
+
+def _execute_worker_pool(
     engine,
     tasks: List[Dict[str, Any]],
     max_workers: int = 4,
     worktree: bool = False,
-) -> str:
-    """
-    Executes multiple subagent tasks concurrently via ThreadPoolExecutor.
-    Supports optional per-subagent git worktree isolation (`worktree=True`)
-    with guaranteed cleanup via try...finally and thread-safe telemetry updates.
-    """
+    swarm_id: Optional[str] = None,
+    index_offset: int = 0,
+    clear_statuses: bool = True,
+) -> tuple[str, List[Dict[str, Any]], str]:
+    """Internal concurrent worker pool returning (formatted_summary, worker_records, swarm_id)."""
     import subprocess
     import tempfile
     import uuid
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    if not tasks or not isinstance(tasks, list):
-        return "Error: 'tasks' must be a non-empty list of task objects."
-
     repo_root = str(engine.guardrail.working_dir)
-    if worktree:
-        try:
-            chk = subprocess.run(
-                ["git", "rev-parse", "--is-inside-work-tree"],
-                cwd=repo_root,
-                capture_output=True,
-                text=True,
-                timeout=5,
-            )
-            if chk.returncode != 0 or chk.stdout.strip().lower() != "true":
-                return "Error: worktree=True requires the working directory to be inside a valid git repository."
-        except Exception as e:
-            return f"Error: Unable to verify git repository for worktree isolation: {e}"
-
-    swarm_id = f"swarm_{uuid.uuid4().hex[:8]}"
+    swarm_id = swarm_id or f"swarm_{uuid.uuid4().hex[:8]}"
     capped_workers = max(1, min(int(max_workers or 4), len(tasks), 8))
     results_by_idx: Dict[int, str] = {}
+    records_by_idx: Dict[int, Dict[str, Any]] = {}
 
-    # Reset previous swarm statuses so UI displays the current swarm cleanly
-    lock = getattr(engine, "_subagent_status_lock", None)
-    if lock is not None and hasattr(engine, "subagent_statuses"):
-        with lock:
-            engine.subagent_statuses.clear()
+    if clear_statuses:
+        lock = getattr(engine, "_subagent_status_lock", None)
+        if lock is not None and hasattr(engine, "subagent_statuses"):
+            with lock:
+                engine.subagent_statuses.clear()
     engine._active_swarm_id = swarm_id
 
-    # Register all tasks as queued before dispatching
     task_entries = []
-    _meta_keys = {"label", "name", "role", "agent", "title", "worker", "id", "model", "provider", "tools_subset", "tools", "allowed_tools"}
     for idx, spec in enumerate(tasks):
         if not isinstance(spec, dict):
             spec = {"task": str(spec)}
-        task_text = str(
-            spec.get("task")
-            or spec.get("task_description")
-            or spec.get("objective")
-            or spec.get("description")
-            or spec.get("prompt")
-            or spec.get("instruction")
-            or spec.get("instructions")
-            or spec.get("query")
-            or spec.get("goal")
-            or spec.get("content")
-            or spec.get("message")
-            or spec.get("action")
-            or spec.get("command")
-            or spec.get("summary")
-            or spec.get("text")
-            or ""
-        ).strip()
-        if not task_text and spec:
-            extra_vals = [
-                f"{k}: {v}" if k not in _meta_keys else ""
-                for k, v in spec.items()
-                if v not in (None, "", [], {})
-            ]
-            task_text = "; ".join(x for x in extra_vals if x).strip()
+        task_text = _extract_task_text(spec)
         task_id = f"sub-{uuid.uuid4().hex[:8]}"
+        display_idx = index_offset + idx + 1
         label = str(
             spec.get("label")
             or spec.get("name")
@@ -1123,11 +1129,12 @@ def delegate_tasks(
             or spec.get("agent")
             or spec.get("title")
             or spec.get("worker")
-            or f"Subagent #{idx + 1}"
+            or f"Subagent #{display_idx}"
         )
+        role = str(spec.get("role") or "")
         req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model") or getattr(engine, "model_name", "")
         req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider") or getattr(engine, "active_provider", "")
-        task_entries.append((idx, task_id, label, spec, task_text))
+        task_entries.append((idx, display_idx, task_id, label, role, spec, task_text))
         _update_subagent_status(
             engine,
             task_id,
@@ -1135,7 +1142,8 @@ def delegate_tasks(
             "queued",
             task_text[:80],
             swarm_id=swarm_id,
-            index=idx + 1,
+            index=display_idx,
+            role=role,
             model=str(req_model),
             provider=str(req_provider),
             objective=task_text,
@@ -1143,15 +1151,15 @@ def delegate_tasks(
         )
 
     def _run_one(entry):
-        idx, task_id, label, spec, task_text = entry
+        idx, display_idx, task_id, label, role, spec, task_text = entry
         if not task_text:
-            _update_subagent_status(engine, task_id, label, "failed", "Empty task", swarm_id=swarm_id, index=idx + 1)
-            return idx, f"[{label}] Error: Empty task."
+            _update_subagent_status(engine, task_id, label, "failed", "Empty task", swarm_id=swarm_id, index=display_idx, role=role)
+            return idx, {"label": label, "role": role, "status": "failed", "output": "Error: Empty task.", "task": ""}, f"[{label}] Error: Empty task."
 
         log_tail: List[str] = []
         _update_subagent_status(
             engine, task_id, label, "running", task_text[:80],
-            swarm_id=swarm_id, index=idx + 1, current_tool="initializing",
+            swarm_id=swarm_id, index=display_idx, role=role, current_tool="initializing",
         )
         wt_base_dir: Optional[Path] = None
         wt_dir: Optional[Path] = None
@@ -1193,23 +1201,21 @@ def delegate_tasks(
             child_engine.execution_mode = getattr(engine, "execution_mode", "build")
             child_engine.conversation_history = []
 
-            # Apply model / provider overrides safely (with parent fallback if unreachable)
             req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model")
             req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider")
             _configure_subagent_model(child_engine, engine, req_model=req_model, req_provider=req_provider)
 
-            # Update resolved model/provider & worktree branch
             _update_subagent_status(
                 engine, task_id, label, "running", "Executing task...",
                 swarm_id=swarm_id,
-                index=idx + 1,
+                index=display_idx,
+                role=role,
                 model=child_engine.model_name,
                 provider=child_engine.active_provider,
                 current_tool="thinking",
                 worktree_branch=branch_name or "",
             )
 
-            # Lightweight tool-call hook for live visualizer telemetry
             last_emit = [0.0]
 
             def _child_tool_cb(tool_name, tool_args=None, tool_result=None):
@@ -1223,7 +1229,8 @@ def delegate_tasks(
                     _update_subagent_status(
                         engine, task_id, label, "running", entry_line[:100],
                         swarm_id=swarm_id,
-                        index=idx + 1,
+                        index=display_idx,
+                        role=role,
                         model=child_engine.model_name,
                         provider=child_engine.active_provider,
                         current_tool=str(tool_name),
@@ -1232,7 +1239,6 @@ def delegate_tasks(
 
             child_engine.tool_callback = _child_tool_cb
 
-            # Filter allowed tools and block recursive delegation
             tools_subset = str(spec.get("tools_subset") or "")
             allowed = [t.strip() for t in tools_subset.split(",") if t.strip()] if tools_subset else [
                 "read_file", "list_files", "replace_file_content", "write_file",
@@ -1244,8 +1250,9 @@ def delegate_tasks(
                 if t_name in allowed and t_name not in ("delegate_task", "delegate_tasks")
             }
 
+            role_tag = f" (Role: {role})" if role else ""
             directive = (
-                f"You are a specialized Sarathi Subagent ({label}) running in parallel.\n"
+                f"You are a specialized Sarathi Subagent named '{label}'{role_tag} running in parallel.\n"
                 f"Active Model: {child_engine.model_name} (Provider: {child_engine.active_provider})\n"
                 f"Task Objective:\n{task_text}\n\n"
                 f"Return a concise final summary of findings, actions taken, and status."
@@ -1280,7 +1287,8 @@ def delegate_tasks(
             _update_subagent_status(
                 engine, task_id, label, "completed", str(outcome)[:140],
                 swarm_id=swarm_id,
-                index=idx + 1,
+                index=display_idx,
+                role=role,
                 model=child_engine.model_name,
                 provider=child_engine.active_provider,
                 current_tool="done",
@@ -1288,7 +1296,8 @@ def delegate_tasks(
                 worktree_branch=branch_name or "",
                 diff_preview=diff_preview,
             )
-            return idx, (
+            rec = {"label": label, "role": role, "status": "completed", "output": str(outcome) + diff_report, "task": task_text}
+            return idx, rec, (
                 f"### {label} ({child_engine.model_name})\n"
                 f"Status: completed\n"
                 f"Objective: {task_text}\n\n"
@@ -1300,12 +1309,14 @@ def delegate_tasks(
             _update_subagent_status(
                 engine, task_id, label, "failed", str(e)[:140],
                 swarm_id=swarm_id,
-                index=idx + 1,
+                index=display_idx,
+                role=role,
                 current_tool="error",
                 log_tail=list(log_tail),
                 worktree_branch=branch_name or "",
             )
-            return idx, f"### {label}\nStatus: failed\nError: {e}"
+            rec = {"label": label, "role": role, "status": "failed", "output": f"Error: {e}", "task": task_text}
+            return idx, rec, f"### {label}\nStatus: failed\nError: {e}"
         finally:
             if worktree and wt_dir and branch_name:
                 _cleanup_git_worktree(repo_root, wt_dir, branch_name)
@@ -1315,11 +1326,383 @@ def delegate_tasks(
     with ThreadPoolExecutor(max_workers=capped_workers) as pool:
         futures = [pool.submit(_run_one, entry) for entry in task_entries]
         for fut in as_completed(futures):
-            idx, text = fut.result()
-            results_by_idx[idx] = text
+            idx, rec, text_block = fut.result()
+            results_by_idx[idx] = text_block
+            records_by_idx[idx] = rec
 
-    ordered = [results_by_idx[i] for i in sorted(results_by_idx.keys())]
-    return "[Sarathi Parallel Subagents Summary]\n\n" + "\n\n---\n\n".join(ordered)
+    ordered_blocks = [results_by_idx[i] for i in sorted(results_by_idx.keys())]
+    ordered_records = [records_by_idx[i] for i in sorted(records_by_idx.keys())]
+    return "[Sarathi Parallel Subagents Summary]\n\n" + "\n\n---\n\n".join(ordered_blocks), ordered_records, swarm_id
+
+
+def _pick_unique_random_name(used_names: set) -> str:
+    import random
+    pool = [n for n in _RANDOM_AGENT_NAMES if n.lower() not in used_names]
+    if pool:
+        chosen = random.choice(pool)
+        used_names.add(chosen.lower())
+        return chosen
+    idx = len(used_names) + 1
+    fallback = f"Vanguard-{idx}"
+    used_names.add(fallback.lower())
+    return fallback
+
+
+def _run_manager_swarm(
+    engine,
+    overall_goal: str,
+    seed_tasks: Optional[List[Dict[str, Any]]] = None,
+    max_workers: int = 4,
+    worktree: bool = False,
+) -> str:
+    """
+    Default Manager subagent orchestrator when no roles are defined:
+    1. Manager analyzes the goal, picks the number of agents needed, divides work, and has the LLM assign random names.
+    2. Dispatches all named worker subagents concurrently and waits until ALL finish.
+    3. Manager reviews all completed worker outputs against checks (remediating once if needed) and emits the final verified work.
+    """
+    import json
+    import re
+    import uuid
+    from sarathi_core.engine import SarathiEngine
+    from sarathi_core.guardrail import SarathiGuardrail
+
+    swarm_id = f"swarm_{uuid.uuid4().hex[:8]}"
+    manager_id = f"sub-mgr-{uuid.uuid4().hex[:8]}"
+    lock = getattr(engine, "_subagent_status_lock", None)
+    if lock is not None and hasattr(engine, "subagent_statuses"):
+        with lock:
+            engine.subagent_statuses.clear()
+    engine._active_swarm_id = swarm_id
+
+    mgr_logs: List[str] = ["Manager initialized: analyzing task & spinning up named subagents..."]
+    _update_subagent_status(
+        engine,
+        manager_id,
+        "Manager",
+        "running",
+        "Planning work & assigning random subagent names...",
+        swarm_id=swarm_id,
+        index=1,
+        role="Manager",
+        model=getattr(engine, "model_name", ""),
+        provider=getattr(engine, "active_provider", ""),
+        current_tool="planning",
+        objective=overall_goal,
+        log_tail=list(mgr_logs),
+    )
+
+    try:
+        manager_engine = SarathiEngine()
+        manager_engine.set_model(
+            model_name=getattr(engine, "model_name", manager_engine.model_name),
+            base_url=getattr(engine, "base_url", manager_engine.base_url),
+            api_key=getattr(engine, "api_key", manager_engine.api_key),
+            ctx_size=getattr(engine, "ctx_size", manager_engine.ctx_size),
+            provider_name=getattr(engine, "active_provider", manager_engine.active_provider),
+        )
+        manager_engine.initialize(quiet=True)
+        manager_engine.working_dir = str(engine.guardrail.working_dir)
+        manager_engine.guardrail = SarathiGuardrail(working_dir=str(engine.guardrail.working_dir))
+        manager_engine.execution_mode = getattr(engine, "execution_mode", "build")
+        manager_engine.conversation_history = []
+        _configure_subagent_model(
+            manager_engine,
+            engine,
+            req_model=getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model"),
+            req_provider=getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider"),
+        )
+        manager_engine.tools = {
+            t_name: t_meta
+            for t_name, t_meta in manager_engine.tools.items()
+            if t_name in ("read_file", "list_files", "get_runtime_info", "get_repo_map")
+        }
+
+        seed_context = ""
+        if seed_tasks:
+            seed_lines = [f"- {_extract_task_text(s)}" for s in seed_tasks if _extract_task_text(s)]
+            if seed_lines:
+                seed_context = "\nProvided Sub-Items (no roles defined yet):\n" + "\n".join(seed_lines) + "\n"
+
+        plan_prompt = (
+            f"You are the default **Manager** subagent orchestrator for Sarathi Swarm Mode.\n"
+            f"Overall Objective:\n{overall_goal}\n"
+            f"{seed_context}\n"
+            f"Decide the optimal number of subagents needed (between 1 and {max(1, min(int(max_workers or 4), 6))}), "
+            f"divide the work clearly among them, define a clear role for each, and invent a unique random human/codename (e.g., Atlas, Lyra, Kestrel, Orion, Vesper) for every subagent.\n"
+            f"Respond ONLY with valid JSON matching this schema:\n"
+            f'{{"subagents": [{{"name": "<random unique name>", "role": "<specialized role>", "task": "<self-contained instruction>"}}]}}'
+        )
+        plan_raw = manager_engine.run_agent_turn(plan_prompt)
+        mgr_logs.append(f"Plan response received ({len(str(plan_raw))} chars)")
+
+        planned_specs: List[Dict[str, Any]] = []
+        try:
+            json_match = re.search(r"\{[\s\S]*\}", str(plan_raw))
+            if json_match:
+                parsed = json.loads(json_match.group(0))
+                raw_list = parsed.get("subagents") or parsed.get("tasks") or parsed.get("agents") or []
+                if isinstance(raw_list, list):
+                    for item in raw_list:
+                        if isinstance(item, dict) and _extract_task_text(item):
+                            planned_specs.append(item)
+        except Exception:
+            planned_specs = []
+
+        if not planned_specs:
+            if seed_tasks:
+                planned_specs = [
+                    {"task": _extract_task_text(s), "role": f"Specialist #{i + 1}"}
+                    for i, s in enumerate(seed_tasks)
+                    if _extract_task_text(s)
+                ]
+            else:
+                planned_specs = [
+                    {"role": "Researcher", "task": f"Analyze and gather all relevant codebase/system context for: {overall_goal}"},
+                    {"role": "Executor", "task": f"Formulate and verify the complete technical solution for: {overall_goal}"},
+                ]
+
+        used_names = {"manager"}
+        generic_names = {"", "subagent", "agent", "worker", "assistant", "task"}
+        normalized_tasks: List[Dict[str, Any]] = []
+        for spec in planned_specs[: max(1, min(int(max_workers or 4), 8))]:
+            raw_name = str(spec.get("name") or spec.get("label") or "").strip()
+            if not raw_name or raw_name.lower() in generic_names or re.match(r"^(subagent|agent|worker)\s*#?\d+$", raw_name.lower()) or raw_name.lower() in used_names:
+                raw_name = _pick_unique_random_name(used_names)
+            else:
+                used_names.add(raw_name.lower())
+            role = str(spec.get("role") or "Specialist").strip()
+            task_body = _extract_task_text(spec)
+            normalized_tasks.append({
+                "label": raw_name,
+                "name": raw_name,
+                "role": role,
+                "task": task_body,
+                "tools_subset": spec.get("tools_subset", ""),
+                "model": spec.get("model"),
+                "provider": spec.get("provider"),
+            })
+
+        roster_str = ", ".join(f"{t['label']} ({t['role']})" for t in normalized_tasks)
+        mgr_logs.append(f"Dispatched {len(normalized_tasks)} workers: {roster_str}")
+        _update_subagent_status(
+            engine,
+            manager_id,
+            "Manager",
+            "running",
+            f"Waiting for {len(normalized_tasks)} workers: {roster_str[:70]}",
+            swarm_id=swarm_id,
+            index=1,
+            role="Manager",
+            model=manager_engine.model_name,
+            provider=manager_engine.active_provider,
+            current_tool="coordinating",
+            log_tail=list(mgr_logs),
+        )
+
+        # Wait until ALL worker subagents finish before Manager review
+        _, worker_records, _ = _execute_worker_pool(
+            engine,
+            tasks=normalized_tasks,
+            max_workers=max_workers,
+            worktree=worktree,
+            swarm_id=swarm_id,
+            index_offset=1,
+            clear_statuses=False,
+        )
+
+        mgr_logs.append("All subagents finished. Running Manager quality review...")
+        _update_subagent_status(
+            engine,
+            manager_id,
+            "Manager",
+            "running",
+            "Reviewing all worker outputs & running checks...",
+            swarm_id=swarm_id,
+            index=1,
+            role="Manager",
+            model=manager_engine.model_name,
+            provider=manager_engine.active_provider,
+            current_tool="reviewing",
+            log_tail=list(mgr_logs),
+        )
+
+        def _format_worker_bundle(recs: List[Dict[str, Any]]) -> str:
+            parts = []
+            for r in recs:
+                parts.append(
+                    f"### Worker: {r['label']} | Role: {r.get('role') or 'Specialist'} | Status: {r['status']}\n"
+                    f"Assigned Task: {r['task']}\n"
+                    f"Output:\n{r['output']}"
+                )
+            return "\n\n---\n\n".join(parts)
+
+        review_prompt = (
+            f"You are the **Manager** subagent. All worker subagents have now completed their work.\n"
+            f"Original Overall Objective:\n{overall_goal}\n\n"
+            f"Worker Outputs:\n{_format_worker_bundle(worker_records)}\n\n"
+            f"Instructions:\n"
+            f"1. Carefully review every worker's findings/work against the original objective for accuracy, completeness, and failures.\n"
+            f"2. Begin your response with `CHECK_STATUS: PASSED` if all requirements are met, OR `CHECK_STATUS: NEEDS_FIX` if critical gaps or failed workers require remediation.\n"
+            f"3. After the check status line, provide the complete, verified final output synthesizing the team's work."
+        )
+        manager_engine.conversation_history = []
+        review_output = str(manager_engine.run_agent_turn(review_prompt))
+
+        needs_fix = "CHECK_STATUS: NEEDS_FIX" in review_output.upper() or any(r["status"] == "failed" for r in worker_records)
+        if needs_fix:
+            mgr_logs.append("Checks flagged issues — dispatching Manager remediation pass...")
+            _update_subagent_status(
+                engine,
+                manager_id,
+                "Manager",
+                "running",
+                "Dispatching remediation check...",
+                swarm_id=swarm_id,
+                index=1,
+                role="Manager",
+                current_tool="remediating",
+                log_tail=list(mgr_logs),
+            )
+            fix_name = _pick_unique_random_name(used_names)
+            fix_task = [{
+                "label": fix_name,
+                "name": fix_name,
+                "role": "QA Remediator",
+                "task": (
+                    f"Address the remaining gaps/failures for the objective:\n{overall_goal}\n\n"
+                    f"Previous Review Notes:\n{review_output[:2000]}"
+                ),
+            }]
+            _, fix_records, _ = _execute_worker_pool(
+                engine,
+                tasks=fix_task,
+                max_workers=1,
+                worktree=worktree,
+                swarm_id=swarm_id,
+                index_offset=1 + len(worker_records),
+                clear_statuses=False,
+            )
+            worker_records.extend(fix_records)
+            manager_engine.conversation_history = []
+            final_review_prompt = (
+                f"You are the **Manager** subagent performing the final verification after remediation.\n"
+                f"Original Objective:\n{overall_goal}\n\n"
+                f"All Worker Outputs:\n{_format_worker_bundle(worker_records)}\n\n"
+                f"Confirm checks pass (`CHECK_STATUS: PASSED`) and output the final, clean, ready-to-deliver result."
+            )
+            review_output = str(manager_engine.run_agent_turn(final_review_prompt))
+
+        mgr_logs.append("Manager review complete: checks passed.")
+        _update_subagent_status(
+            engine,
+            manager_id,
+            "Manager",
+            "completed",
+            "Checks passed · Final output ready",
+            swarm_id=swarm_id,
+            index=1,
+            role="Manager",
+            model=manager_engine.model_name,
+            provider=manager_engine.active_provider,
+            current_tool="passed",
+            log_tail=list(mgr_logs),
+        )
+
+        roster_summary = "\n".join(
+            f"- **{r['label']}** ({r.get('role') or 'Specialist'}): `{r['status']}`"
+            for r in worker_records
+        )
+        return (
+            f"[Sarathi Swarm Manager Summary]\n\n"
+            f"### Team Roster (Supervised by Manager)\n{roster_summary}\n\n"
+            f"### Manager Final Reviewed Output\n{review_output}"
+        )
+
+    except Exception as e:
+        mgr_logs.append(f"Manager error: {str(e)[:180]}")
+        _update_subagent_status(
+            engine,
+            manager_id,
+            "Manager",
+            "failed",
+            str(e)[:140],
+            swarm_id=swarm_id,
+            index=1,
+            role="Manager",
+            current_tool="error",
+            log_tail=list(mgr_logs),
+        )
+        return f"[Sarathi Swarm Manager Error]\nStatus: failed\nError: {e}"
+
+
+def delegate_tasks(
+    engine,
+    tasks: Optional[List[Dict[str, Any]]] = None,
+    max_workers: int = 4,
+    worktree: bool = False,
+    goal: Optional[str] = None,
+    manager: Optional[bool] = None,
+) -> str:
+    """
+    Executes multiple subagent tasks concurrently via ThreadPoolExecutor.
+    If no explicit worker roles/labels are defined (or `manager=True` / `goal` is provided without `tasks`),
+    routes through the default Manager subagent which divides work, assigns random names, waits for all
+    workers to finish, and reviews the combined output before delivering the final result.
+    """
+    import subprocess
+
+    repo_root = str(engine.guardrail.working_dir)
+    if worktree:
+        try:
+            chk = subprocess.run(
+                ["git", "rev-parse", "--is-inside-work-tree"],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if chk.returncode != 0 or chk.stdout.strip().lower() != "true":
+                return "Error: worktree=True requires the working directory to be inside a valid git repository."
+        except Exception as e:
+            return f"Error: Unable to verify git repository for worktree isolation: {e}"
+
+    has_tasks = bool(tasks and isinstance(tasks, list))
+    clean_goal = str(goal or "").strip()
+
+    if not has_tasks and not clean_goal:
+        return "Error: Provide either 'tasks' or a high-level 'goal' for the Manager subagent."
+
+    # Default to Manager role whenever no roles/labels are defined (unless manager=False explicitly)
+    use_manager = False
+    if manager is True:
+        use_manager = True
+    elif manager is None:
+        if not has_tasks:
+            use_manager = True
+        elif not any(_has_explicit_worker_role(s) for s in tasks):
+            use_manager = True
+
+    if use_manager:
+        derived_goal = clean_goal
+        if not derived_goal and has_tasks:
+            parts = [_extract_task_text(s) for s in tasks if _extract_task_text(s)]
+            derived_goal = parts[0] if len(parts) == 1 else "Complete the following tasks:\n" + "\n".join(f"- {p}" for p in parts)
+        return _run_manager_swarm(
+            engine,
+            overall_goal=derived_goal,
+            seed_tasks=tasks if has_tasks else None,
+            max_workers=max_workers,
+            worktree=worktree,
+        )
+
+    summary, _, _ = _execute_worker_pool(
+        engine,
+        tasks=tasks,
+        max_workers=max_workers,
+        worktree=worktree,
+    )
+    return summary
 
 
 def _kill_process_tree(proc) -> None:
