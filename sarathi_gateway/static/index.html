@@ -3692,50 +3692,29 @@
         function renderMarkdown(rawText) {
             if (!rawText) return '';
             let processed = rawText;
-            const extractedToolLogs = [];
             try {
-                // Collapse fenced JSON tool calls: ```json { "tool": ... } ```
-                processed = processed.replace(/```(?:json)?\s*\n?(\{[\s\S]*?"tool"\s*:[\s\S]*?\})\s*\n?```/g, (m, jsonBody) => {
-                    extractedToolLogs.push(jsonBody.trim());
-                    return '';
-                });
-                // Collapse bare JSON tool calls at line start: {"tool": ...}
-                processed = processed.replace(/^\s*(\{"tool"\s*:.*\})\s*$/gm, (m, jsonLine) => {
-                    extractedToolLogs.push(jsonLine.trim());
-                    return '';
-                });
-                // Also handle partial streaming {"tool": ... before closing brace
-                if (/^\s*\{"tool"\s*:/.test(processed.trim()) && extractedToolLogs.length === 0) {
-                    extractedToolLogs.push(processed.trim());
+                // Strip raw JSON tool calls so appendToolCallBadge() is the single source of truth
+                processed = processed.replace(/```(?:json)?\s*\n?\{[\s\S]*?"tool"\s*:[\s\S]*?\}\s*\n?```/g, '');
+                processed = processed.replace(/^\s*\{"tool"\s*:.*\}\s*$/gm, '');
+                if (/^\s*\{"tool"\s*:/.test(processed.trim())) {
                     processed = '';
                 }
             } catch (e) {}
 
-            let htmlOut = '';
+            if (!processed.trim()) return '';
             try {
-                if (processed.trim() && typeof marked !== 'undefined' && typeof marked.parse === 'function') {
+                if (typeof marked !== 'undefined' && typeof marked.parse === 'function') {
                     const parsed = marked.parse(processed);
                     if (typeof DOMPurify !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
-                        htmlOut = DOMPurify.sanitize(parsed, {
+                        return DOMPurify.sanitize(parsed, {
                             ADD_TAGS: ['code', 'pre', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'blockquote', 'hr', 'span', 'svg', 'path', 'rect', 'line', 'polyline', 'details', 'summary'],
                             ADD_ATTR: ['class', 'id', 'target', 'rel', 'viewBox', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'x', 'y', 'width', 'height', 'rx', 'ry', 'points', 'open']
                         });
-                    } else {
-                        htmlOut = parsed;
                     }
-                } else if (processed.trim()) {
-                    htmlOut = escapeHtml(processed);
+                    return parsed;
                 }
-            } catch (e) {
-                htmlOut = escapeHtml(processed);
-            }
-
-            if (extractedToolLogs.length > 0) {
-                const itemsHtml = extractedToolLogs.map(log => `<div class="tool-call-log-item">${escapeHtml(log)}</div>`).join('');
-                const collapsedBlock = `<details class="tool-calls-collapse"><summary>Preparing Tool Calls (${extractedToolLogs.length})</summary><div class="tool-calls-body">${itemsHtml}</div></details>`;
-                htmlOut = collapsedBlock + htmlOut;
-            }
-            return htmlOut;
+            } catch (e) {}
+            return escapeHtml(processed);
         }
 
         function decorateCodeBlocks(container) {
@@ -4664,7 +4643,7 @@
                 row.innerHTML = `
                     <div class="assistant-content">
                         <details class="tool-calls-collapse">
-                            <summary>Preparing Tool Calls (<span class="tool-calls-count">0</span>)</summary>
+                            <summary><span>Preparing Tool Calls (<span class="tool-calls-count">0</span>)</span></summary>
                             <div class="tool-calls-body"></div>
                         </details>
                     </div>

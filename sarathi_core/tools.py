@@ -1086,21 +1086,45 @@ def delegate_tasks(
 
     # Register all tasks as queued before dispatching
     task_entries = []
+    _meta_keys = {"label", "name", "role", "agent", "title", "worker", "id", "model", "provider", "tools_subset", "tools", "allowed_tools"}
     for idx, spec in enumerate(tasks):
         if not isinstance(spec, dict):
             spec = {"task": str(spec)}
         task_text = str(
             spec.get("task")
+            or spec.get("task_description")
             or spec.get("objective")
             or spec.get("description")
             or spec.get("prompt")
             or spec.get("instruction")
             or spec.get("instructions")
             or spec.get("query")
+            or spec.get("goal")
+            or spec.get("content")
+            or spec.get("message")
+            or spec.get("action")
+            or spec.get("command")
+            or spec.get("summary")
+            or spec.get("text")
             or ""
         ).strip()
+        if not task_text and spec:
+            extra_vals = [
+                f"{k}: {v}" if k not in _meta_keys else ""
+                for k, v in spec.items()
+                if v not in (None, "", [], {})
+            ]
+            task_text = "; ".join(x for x in extra_vals if x).strip()
         task_id = f"sub-{uuid.uuid4().hex[:8]}"
-        label = str(spec.get("label") or f"Subagent #{idx + 1}")
+        label = str(
+            spec.get("label")
+            or spec.get("name")
+            or spec.get("role")
+            or spec.get("agent")
+            or spec.get("title")
+            or spec.get("worker")
+            or f"Subagent #{idx + 1}"
+        )
         req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model") or getattr(engine, "model_name", "")
         req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider") or getattr(engine, "active_provider", "")
         task_entries.append((idx, task_id, label, spec, task_text))
