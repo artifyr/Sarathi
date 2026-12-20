@@ -639,6 +639,21 @@ def cmd_subagent(engine, args: str, render_header_fn):
     else:
         console.print(f"[bold red]Unknown /swarm action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
+@commands.register("/effort", "Set or inspect model thinking effort: /effort [none|low|medium|high]")
+def cmd_effort(engine, args: str, render_header_fn):
+    level = str(args or "").strip().lower()
+    gen_cfg = engine.config.setdefault("generation", {})
+    if not level or level in ("status", "show"):
+        current = str(gen_cfg.get("thinking_effort", "low") or "low").lower()
+        console.print(f"\n[bold cyan]Current Thinking Effort:[/bold cyan] [bold yellow]{current}[/bold yellow] (options: none, low, medium, high)\n")
+        return
+    if level not in ("none", "low", "medium", "high"):
+        console.print(f"\n[bold red]Invalid thinking effort '{level}'. Use: none, low, medium, high[/bold red]\n")
+        return
+    gen_cfg["thinking_effort"] = level
+    console.print(f"\n[bold green][OK] Thinking effort set to: [yellow]{level}[/yellow][/bold green]\n")
+
+
 @commands.register("/steer", "Redirect a running subagent or active turn mid-task: /steer [@role|@name] <direction>")
 def cmd_steer(engine, args: str, render_header_fn):
     raw = str(args or "").strip()
