@@ -244,10 +244,35 @@ def steer_active_agent(req: SteerRequest):
     return {"status": "ok" if res.get("ok") else "error", **res}
 
 
+class ThinkingEffortRequest(BaseModel):
+    session_id: Optional[str] = None
+    thinking_effort: str = "medium"
+
+
+@app.post("/api/thinking")
+def set_thinking_effort(req: ThinkingEffortRequest):
+    """Dynamically updates thinking_effort ('none', 'low', 'medium', 'high') for the active model."""
+    effort = str(req.thinking_effort or "medium").strip().lower()
+    if effort not in ("none", "low", "medium", "high"):
+        raise HTTPException(status_code=400, detail="Invalid thinking_effort. Use: none, low, medium, high.")
+
+    targets = [get_engine()]
+    if req.session_id and req.session_id in _sessions:
+        s_eng = _sessions[req.session_id].get("engine")
+        if s_eng and s_eng not in targets:
+            targets.append(s_eng)
+
+    for t in targets:
+        t.config.setdefault("generation", {})["thinking_effort"] = effort
+
+    return {"status": "ok", "thinking_effort": effort}
+
+
 @app.get("/api/status", response_model=SystemStatusResponse)
 def get_system_status():
     eng = get_engine()
     sec_cfg = eng.config.get("security", {})
+    gen_cfg = eng.config.get("generation", {})
     return SystemStatusResponse(
         status="online",
         active_model=eng.get_active_model_display(),
@@ -255,7 +280,8 @@ def get_system_status():
         base_url=eng.base_url,
         ctx_size=eng.ctx_size or 16384,
         working_dir=str(eng.guardrail.working_dir),
-        security_mode=sec_cfg.get("mode", "moderate")
+        security_mode=sec_cfg.get("mode", "moderate"),
+        thinking_effort=str(gen_cfg.get("thinking_effort", "medium") or "medium").lower(),
     )
 
 @app.get("/api/memory")

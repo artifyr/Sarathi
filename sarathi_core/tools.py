@@ -1042,13 +1042,6 @@ def _update_subagent_status(
             pass
 
 
-_RANDOM_AGENT_NAMES = [
-    "Atlas", "Nova", "Kestrel", "Vesper", "Orion", "Zephyr", "Lyra", "Echo",
-    "Soren", "Nyx", "Cyrus", "Talon", "Iris", "Juno", "Kairo", "Mira",
-    "Ronan", "Vega", "Astra", "Bram", "Elara", "Draco", "Sage", "Thane",
-]
-
-
 def _has_explicit_worker_role(spec: Any) -> bool:
     if not isinstance(spec, dict):
         return False
@@ -1349,19 +1342,6 @@ def _execute_worker_pool(
     return "[Sarathi Parallel Subagents Summary]\n\n" + "\n\n---\n\n".join(ordered_blocks), ordered_records, swarm_id
 
 
-def _pick_unique_random_name(used_names: set) -> str:
-    import random
-    pool = [n for n in _RANDOM_AGENT_NAMES if n.lower() not in used_names]
-    if pool:
-        chosen = random.choice(pool)
-        used_names.add(chosen.lower())
-        return chosen
-    idx = len(used_names) + 1
-    fallback = f"Vanguard-{idx}"
-    used_names.add(fallback.lower())
-    return fallback
-
-
 def _run_manager_swarm(
     engine,
     overall_goal: str,
@@ -1450,9 +1430,9 @@ def _run_manager_swarm(
             f"Overall Objective:\n{overall_goal}\n"
             f"{seed_context}\n"
             f"Decide the optimal number of subagents needed (between 1 and {max(1, min(int(max_workers or 4), 6))}), "
-            f"divide the work clearly among them, define a clear role for each, and invent a unique random human/codename (e.g., Atlas, Lyra, Kestrel, Orion, Vesper) for every subagent.\n"
+            f"divide the work clearly among them, and assign a concise role to each.\n"
             f"Respond ONLY with valid JSON matching this schema:\n"
-            f'{{"subagents": [{{"name": "<random unique name>", "role": "<specialized role>", "task": "<self-contained instruction>"}}]}}'
+            f'{{"subagents": [{{"role": "<concise role>", "task": "<self-contained instruction>"}}]}}'
         )
         plan_raw = manager_engine.run_agent_turn(plan_prompt)
         mgr_logs.append(f"Plan response received ({len(str(plan_raw))} chars)")
@@ -1483,20 +1463,18 @@ def _run_manager_swarm(
                     {"role": "Executor", "task": f"Formulate and verify the complete technical solution for: {overall_goal}"},
                 ]
 
-        used_names = {"manager"}
-        generic_names = {"", "subagent", "agent", "worker", "assistant", "task"}
+        used_labels: Dict[str, int] = {}
         normalized_tasks: List[Dict[str, Any]] = []
-        for spec in planned_specs[: max(1, min(int(max_workers or 4), 8))]:
-            raw_name = str(spec.get("name") or spec.get("label") or "").strip()
-            if not raw_name or raw_name.lower() in generic_names or re.match(r"^(subagent|agent|worker)\s*#?\d+$", raw_name.lower()) or raw_name.lower() in used_names:
-                raw_name = _pick_unique_random_name(used_names)
-            else:
-                used_names.add(raw_name.lower())
-            role = str(spec.get("role") or "Specialist").strip()
+        for idx, spec in enumerate(planned_specs[: max(1, min(int(max_workers or 4), 8))]):
+            role = str(spec.get("role") or spec.get("label") or spec.get("name") or f"Specialist #{idx + 1}").strip()
+            base_label = str(spec.get("label") or spec.get("name") or role).strip()
+            key = base_label.lower()
+            used_labels[key] = used_labels.get(key, 0) + 1
+            label = base_label if used_labels[key] == 1 else f"{base_label} #{used_labels[key]}"
             task_body = _extract_task_text(spec)
             normalized_tasks.append({
-                "label": raw_name,
-                "name": raw_name,
+                "label": label,
+                "name": label,
                 "role": role,
                 "task": task_body,
                 "tools_subset": spec.get("tools_subset", ""),
@@ -1504,7 +1482,7 @@ def _run_manager_swarm(
                 "provider": spec.get("provider"),
             })
 
-        roster_str = ", ".join(f"{t['label']} ({t['role']})" for t in normalized_tasks)
+        roster_str = ", ".join(t["label"] for t in normalized_tasks)
         mgr_logs.append(f"Dispatched {len(normalized_tasks)} workers: {roster_str}")
         _update_subagent_status(
             engine,
@@ -1585,10 +1563,9 @@ def _run_manager_swarm(
                 current_tool="remediating",
                 log_tail=list(mgr_logs),
             )
-            fix_name = _pick_unique_random_name(used_names)
             fix_task = [{
-                "label": fix_name,
-                "name": fix_name,
+                "label": "QA Remediator",
+                "name": "QA Remediator",
                 "role": "QA Remediator",
                 "task": (
                     f"Address the remaining gaps/failures for the objective:\n{overall_goal}\n\n"

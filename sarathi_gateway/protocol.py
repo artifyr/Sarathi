@@ -22,3 +22,4 @@ class SystemStatusResponse(BaseModel):
     ctx_size: int
     working_dir: str
     security_mode: str
+    thinking_effort: str = "medium"

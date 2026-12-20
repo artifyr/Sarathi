@@ -908,7 +908,110 @@
             font-size: 0.75rem;
             color: var(--text-secondary);
             font-weight: 500;
+            cursor: pointer;
+            user-select: none;
+            transition: background 0.14s ease, border-color 0.14s ease;
         }
+
+        .input-model-badge:hover {
+            background: #22232a;
+            border-color: rgba(255, 255, 255, 0.18);
+        }
+
+        .thinking-effort-wrap {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+        }
+
+        .thinking-popover {
+            position: absolute;
+            bottom: calc(100% + 10px);
+            right: 0;
+            width: 232px;
+            background: #1e1f24;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 16px;
+            padding: 8px;
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+            z-index: 1200;
+            display: none;
+            flex-direction: column;
+            gap: 2px;
+        }
+
+        .thinking-popover.open {
+            display: flex;
+        }
+
+        .thinking-popover-title {
+            font-size: 0.68rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: #8e918f;
+            padding: 4px 10px 6px 10px;
+        }
+
+        .thinking-option {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 8px 10px;
+            border-radius: 10px;
+            border: none;
+            background: transparent;
+            color: #e3e3e8;
+            text-align: left;
+            cursor: pointer;
+            width: 100%;
+            transition: background 0.12s ease;
+        }
+
+        .thinking-option:hover {
+            background: rgba(255, 255, 255, 0.07);
+        }
+
+        .thinking-option.active {
+            background: rgba(168, 199, 250, 0.1);
+        }
+
+        .thinking-option-check {
+            width: 16px;
+            font-size: 0.82rem;
+            color: #a8c7fa;
+            line-height: 1.3;
+            flex-shrink: 0;
+        }
+
+        .thinking-option-label {
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: #f4f4f5;
+            line-height: 1.25;
+        }
+
+        .thinking-option-sub {
+            font-size: 0.7rem;
+            color: #9ca3af;
+            line-height: 1.3;
+            margin-top: 1px;
+        }
+
+        .thinking-effort-pill {
+            font-size: 0.66rem;
+            color: #9ca3af;
+            padding-left: 2px;
+        }
+
+        body.light-theme .thinking-popover {
+            background: #ffffff;
+            border-color: rgba(0, 0, 0, 0.12);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+        }
+        body.light-theme .thinking-option { color: #18181b; }
+        body.light-theme .thinking-option:hover { background: rgba(0, 0, 0, 0.05); }
+        body.light-theme .thinking-option-label { color: #18181b; }
 
         .input-model-badge svg {
             width: 13px;
@@ -3190,20 +3293,54 @@
                         </button>
                     </div>
 
-                    <!-- Right: Model Badge with Cube Icon & Lightbulb, and Circular Send Button -->
+                    <!-- Right: Model Badge with Cube Icon, Thinking Popover, and Circular Send Button -->
                     <div class="right-input-controls">
-                        <div class="input-model-badge" id="input-model-badge" title="Active Model">
-                            <svg class="cube-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
-                                <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
-                                <line x1="12" y1="22.08" x2="12" y2="12"></line>
-                            </svg>
-                            <span id="box-model-name">sarathi</span>
-                            <span class="badge-lightbulb" title="Autonomous Technical Co-Pilot">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                    <path d="M9 18h6v-2H9v2zm3-16a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"></path>
+                        <div class="thinking-effort-wrap" id="thinking-effort-wrap">
+                            <div class="thinking-popover" id="thinking-popover">
+                                <div class="thinking-popover-title">Thinking level</div>
+                                <button type="button" class="thinking-option" data-level="none" onclick="setThinkingEffort('none')">
+                                    <span class="thinking-option-check"></span>
+                                    <div>
+                                        <div class="thinking-option-label">None</div>
+                                        <div class="thinking-option-sub">Direct response, no thinking</div>
+                                    </div>
+                                </button>
+                                <button type="button" class="thinking-option" data-level="low" onclick="setThinkingEffort('low')">
+                                    <span class="thinking-option-check"></span>
+                                    <div>
+                                        <div class="thinking-option-label">Low</div>
+                                        <div class="thinking-option-sub">Fast and efficient</div>
+                                    </div>
+                                </button>
+                                <button type="button" class="thinking-option" data-level="medium" onclick="setThinkingEffort('medium')">
+                                    <span class="thinking-option-check"></span>
+                                    <div>
+                                        <div class="thinking-option-label">Medium</div>
+                                        <div class="thinking-option-sub">Balanced depth</div>
+                                    </div>
+                                </button>
+                                <button type="button" class="thinking-option" data-level="high" onclick="setThinkingEffort('high')">
+                                    <span class="thinking-option-check"></span>
+                                    <div>
+                                        <div class="thinking-option-label">High</div>
+                                        <div class="thinking-option-sub">Extra thorough</div>
+                                    </div>
+                                </button>
+                            </div>
+                            <div class="input-model-badge" id="input-model-badge" onclick="toggleThinkingPopover(event)" title="Click to change thinking level">
+                                <svg class="cube-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+                                    <polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline>
+                                    <line x1="12" y1="22.08" x2="12" y2="12"></line>
                                 </svg>
-                            </span>
+                                <span id="box-model-name">sarathi</span>
+                                <span class="thinking-effort-pill" id="thinking-effort-label">· Medium</span>
+                                <span class="badge-lightbulb" id="badge-lightbulb" title="Thinking level">
+                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                        <path d="M9 18h6v-2H9v2zm3-16a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"></path>
+                                    </svg>
+                                </span>
+                            </div>
                         </div>
 
                         <button class="send-btn-circle" id="send-stop-btn" onclick="handleSendOrStop()" title="Send message">
@@ -4277,6 +4414,10 @@
                 const data = await res.json();
                 activeModelName = data.active_model || 'sarathi';
                 document.getElementById('box-model-name').innerText = activeModelName;
+                if (data.thinking_effort && typeof renderThinkingEffortUI === 'function') {
+                    const saved = localStorage.getItem('sarathi_thinking_effort');
+                    renderThinkingEffortUI(saved || data.thinking_effort);
+                }
             } catch (e) {}
         }
 
@@ -4379,6 +4520,63 @@
                 for (let i = 0; i < dt.files.length; i++) {
                     await uploadSingleFile(dt.files[i]);
                 }
+            }
+        });
+
+        let currentThinkingEffort = localStorage.getItem('sarathi_thinking_effort') || 'medium';
+
+        function renderThinkingEffortUI(level) {
+            const norm = ['none', 'low', 'medium', 'high'].includes(String(level).toLowerCase())
+                ? String(level).toLowerCase()
+                : 'medium';
+            currentThinkingEffort = norm;
+            const labelMap = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' };
+            const pill = document.getElementById('thinking-effort-label');
+            if (pill) pill.textContent = `· ${labelMap[norm]}`;
+            const bulb = document.getElementById('badge-lightbulb');
+            if (bulb) bulb.style.opacity = norm === 'none' ? '0.35' : '1';
+            document.querySelectorAll('#thinking-popover .thinking-option').forEach(btn => {
+                const active = btn.dataset.level === norm;
+                btn.classList.toggle('active', active);
+                const chk = btn.querySelector('.thinking-option-check');
+                if (chk) chk.textContent = active ? '✓' : '';
+            });
+        }
+
+        function toggleThinkingPopover(ev) {
+            if (ev) ev.stopPropagation();
+            const pop = document.getElementById('thinking-popover');
+            if (!pop) return;
+            renderThinkingEffortUI(currentThinkingEffort);
+            pop.classList.toggle('open');
+        }
+
+        async function setThinkingEffort(level) {
+            const pop = document.getElementById('thinking-popover');
+            if (pop) pop.classList.remove('open');
+            renderThinkingEffortUI(level);
+            localStorage.setItem('sarathi_thinking_effort', currentThinkingEffort);
+            try {
+                const res = await fetch('/api/thinking', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        thinking_effort: currentThinkingEffort
+                    })
+                });
+                if (res.ok && typeof showToast === 'function') {
+                    const labelMap = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' };
+                    showToast(`Thinking level: ${labelMap[currentThinkingEffort]}`);
+                }
+            } catch (e) {}
+        }
+
+        document.addEventListener('click', (e) => {
+            const wrap = document.getElementById('thinking-effort-wrap');
+            const pop = document.getElementById('thinking-popover');
+            if (pop && pop.classList.contains('open') && wrap && !wrap.contains(e.target)) {
+                pop.classList.remove('open');
             }
         });
 

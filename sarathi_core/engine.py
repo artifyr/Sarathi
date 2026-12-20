@@ -1112,6 +1112,22 @@ class SarathiEngine:
                 optimized_messages = tiny_juice.compress_messages(self.conversation_history)
 
                 gen_cfg = self.config.get("generation", {})
+                thinking_effort = str(gen_cfg.get("thinking_effort", "medium") or "medium").strip().lower()
+                if thinking_effort not in ("none", "low", "medium", "high"):
+                    thinking_effort = "medium"
+
+                _thinking_hints = {
+                    "none": "Thinking Effort: NONE — skip internal chain-of-thought and respond directly and concisely.",
+                    "low": "Thinking Effort: LOW — keep internal reasoning brief and prioritize speed.",
+                    "medium": "Thinking Effort: MEDIUM — use balanced reasoning depth.",
+                    "high": "Thinking Effort: HIGH — think thoroughly, check edge cases, and verify step-by-step.",
+                }
+                if optimized_messages and optimized_messages[0].get("role") == "system":
+                    sys_txt = str(optimized_messages[0].get("content", ""))
+                    hint_line = f"\n[THINKING_LEVEL]: {_thinking_hints[thinking_effort]}"
+                    if "[THINKING_LEVEL]:" not in sys_txt:
+                        optimized_messages[0] = {**optimized_messages[0], "content": sys_txt + hint_line}
+
                 gen_kwargs = {
                     "model": self.model_name,
                     "messages": optimized_messages,
@@ -1123,6 +1139,8 @@ class SarathiEngine:
                     gen_kwargs["top_p"] = float(gen_cfg["top_p"])
                 # Extra parameters supported by llama-server and OpenAI-compatible gateways
                 extra_body = {}
+                if str(getattr(self, "active_provider", "")).lower() in ("openrouter", "openai", "gemini", "groq"):
+                    extra_body["reasoning_effort"] = thinking_effort
                 if "top_k" in gen_cfg and gen_cfg["top_k"] is not None:
                     extra_body["top_k"] = int(gen_cfg["top_k"])
                 if "min_p" in gen_cfg and gen_cfg["min_p"] is not None:
