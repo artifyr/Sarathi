@@ -383,20 +383,17 @@ def create_dynamic_tool(engine, tool_name: str, description: str, python_code: s
     return f"Dynamic tool written to {valid_path}. Sarathi can now execute this module."
 
 def set_cwd(engine, directory_path: str) -> str:
-    """Updates the active working directory and security guardrail dynamically."""
-    from sarathi_core.config_manager import save_config
+    """Updates the active working directory and security guardrail for the current chat session only (does not overwrite config.yaml)."""
     target_path = directory_path.strip().strip('"').strip("'")
     try:
         new_dir = engine.guardrail.set_working_dir(target_path)
         engine.working_dir = str(new_dir)
-        engine.config["paths"]["working_dir"] = str(new_dir)
-        save_config(engine.config)
-        return f"Working directory successfully updated to '{new_dir}'. Security guardrail is now active in this scope."
+        return f"Session working directory updated to '{new_dir}'. Security guardrail is now active in this chat scope (global config unchanged)."
     except Exception as e:
         return f"Error setting working directory: {e}"
 
 def list_files(engine, directory_path: str = ".") -> str:
-    target = directory_path if directory_path != "." else engine.config["paths"]["working_dir"]
+    target = directory_path if directory_path != "." else str(engine.guardrail.working_dir)
     valid_path = engine.guardrail.validate_path(target)
     
     entries = os.listdir(valid_path)
@@ -746,6 +743,69 @@ def browse_page(engine, url: str, max_chars: int = 4000) -> str:
         return f"Error browsing '{clean_url}': {e}"
 
 
+def _configure_subagent_model(
+    child_engine,
+    parent_engine,
+    req_model: Optional[str] = None,
+    req_provider: Optional[str] = None,
+) -> None:
+    """Safely inherits the parent engine's working endpoint/client and applies validated overrides."""
+    # Always sync client + endpoint to parent's active working configuration first
+    child_engine.set_model(
+        model_name=getattr(parent_engine, "model_name", child_engine.model_name),
+        base_url=getattr(parent_engine, "base_url", child_engine.base_url),
+        api_key=getattr(parent_engine, "api_key", child_engine.api_key),
+        ctx_size=getattr(parent_engine, "ctx_size", child_engine.ctx_size),
+        provider_name=getattr(parent_engine, "active_provider", child_engine.active_provider),
+    )
+
+    placeholder_models = {"", "local", "default", "inherit", "auto", "same"}
+    clean_model = str(req_model).strip() if req_model else ""
+    if clean_model.lower() in placeholder_models:
+        clean_model = ""
+    clean_provider = str(req_provider).strip().lower() if req_provider else ""
+    parent_provider = str(getattr(parent_engine, "active_provider", "")).strip().lower()
+
+    if not clean_provider and not clean_model:
+        return
+
+    providers = child_engine.config.get("providers", {})
+
+    def _provider_reachable(prov_cfg: dict, prov_key: str) -> bool:
+        b_url = str(prov_cfg.get("base_url", "")).strip()
+        a_key = str(prov_cfg.get("api_key", "")).strip()
+        is_local = any(h in b_url.lower() for h in ("127.0.0.1", "localhost", "0.0.0.0")) or prov_key in ("local", "ollama", "lmstudio")
+        if not is_local and (not a_key or a_key in ("not-needed", "none") or a_key.startswith("YOUR_")):
+            return False
+        if is_local and b_url:
+            try:
+                from openai import OpenAI
+                probe = OpenAI(base_url=b_url, api_key=a_key or "not-needed", timeout=1.5)
+                probe.models.list()
+                return True
+            except Exception:
+                return False
+        return True
+
+    if clean_provider and clean_provider in providers:
+        if clean_provider == parent_provider:
+            if clean_model:
+                child_engine.set_model(model_name=clean_model)
+            return
+        if _provider_reachable(providers[clean_provider], clean_provider):
+            child_engine.switch_provider(clean_provider, custom_model=clean_model or None)
+        return
+
+    if clean_model and clean_model.lower() in providers:
+        prov_key = clean_model.lower()
+        if prov_key == parent_provider or _provider_reachable(providers[prov_key], prov_key):
+            child_engine.switch_provider(prov_key)
+        return
+
+    if clean_model:
+        child_engine.set_model(model_name=clean_model)
+
+
 def delegate_task(engine, task: str, tools_subset: str = "", model: Optional[str] = None, provider: Optional[str] = None) -> str:
     """
     Spawns an isolated subagent with dedicated scratch context to run a self-contained task.
@@ -930,8 +990,15 @@ def _cleanup_git_worktree(repo_root: str, wt_dir: Path, branch_name: str) -> Non
         pass
 
 
-def _update_subagent_status(engine, task_id: str, label: str, status: str, detail: str = "") -> None:
-    """Thread-safe update of subagent telemetry for TUI and WebUI."""
+def _update_subagent_status(
+    engine,
+    task_id: str,
+    label: str,
+    status: str,
+    detail: str = "",
+    **extra: Any,
+) -> None:
+    """Thread-safe update of enriched subagent swarm telemetry for TUI and WebUI."""
     lock = getattr(engine, "_subagent_status_lock", None)
     if lock is None:
         import threading
@@ -940,16 +1007,29 @@ def _update_subagent_status(engine, task_id: str, label: str, status: str, detai
     if not hasattr(engine, "subagent_statuses"):
         engine.subagent_statuses = {}
 
+    now_iso = datetime.now().isoformat()
     snapshot = None
     with lock:
-        engine.subagent_statuses[task_id] = {
+        prev = engine.subagent_statuses.get(task_id, {})
+        entry = {
             "id": task_id,
+            "swarm_id": extra.get("swarm_id", prev.get("swarm_id", "")),
+            "index": extra.get("index", prev.get("index", 1)),
             "label": label,
+            "model": extra.get("model", prev.get("model", getattr(engine, "model_name", ""))),
+            "provider": extra.get("provider", prev.get("provider", getattr(engine, "active_provider", ""))),
             "status": status,
+            "current_tool": extra.get("current_tool", prev.get("current_tool", "")),
+            "objective": extra.get("objective", prev.get("objective", "")),
             "detail": detail,
-            "updated_at": datetime.now().isoformat(),
+            "log_tail": extra.get("log_tail", prev.get("log_tail", [])),
+            "worktree_branch": extra.get("worktree_branch", prev.get("worktree_branch", "")),
+            "diff_preview": extra.get("diff_preview", prev.get("diff_preview", "")),
+            "started_at": prev.get("started_at") or now_iso,
+            "updated_at": now_iso,
         }
-        snapshot = list(engine.subagent_statuses.values())
+        engine.subagent_statuses[task_id] = entry
+        snapshot = sorted(engine.subagent_statuses.values(), key=lambda w: (w.get("swarm_id", ""), w.get("index", 0)))
 
     cb = getattr(engine, "subagent_status_callback", None)
     if callable(cb):
@@ -993,31 +1073,67 @@ def delegate_tasks(
         except Exception as e:
             return f"Error: Unable to verify git repository for worktree isolation: {e}"
 
+    swarm_id = f"swarm_{uuid.uuid4().hex[:8]}"
     capped_workers = max(1, min(int(max_workers or 4), len(tasks), 8))
     results_by_idx: Dict[int, str] = {}
+
+    # Reset previous swarm statuses so UI displays the current swarm cleanly
+    lock = getattr(engine, "_subagent_status_lock", None)
+    if lock is not None and hasattr(engine, "subagent_statuses"):
+        with lock:
+            engine.subagent_statuses.clear()
+    engine._active_swarm_id = swarm_id
 
     # Register all tasks as queued before dispatching
     task_entries = []
     for idx, spec in enumerate(tasks):
         if not isinstance(spec, dict):
             spec = {"task": str(spec)}
-        task_text = str(spec.get("task", "")).strip()
+        task_text = str(
+            spec.get("task")
+            or spec.get("objective")
+            or spec.get("description")
+            or spec.get("prompt")
+            or spec.get("instruction")
+            or spec.get("instructions")
+            or spec.get("query")
+            or ""
+        ).strip()
         task_id = f"sub-{uuid.uuid4().hex[:8]}"
         label = str(spec.get("label") or f"Subagent #{idx + 1}")
+        req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model") or getattr(engine, "model_name", "")
+        req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider") or getattr(engine, "active_provider", "")
         task_entries.append((idx, task_id, label, spec, task_text))
-        _update_subagent_status(engine, task_id, label, "queued", task_text[:60])
+        _update_subagent_status(
+            engine,
+            task_id,
+            label,
+            "queued",
+            task_text[:80],
+            swarm_id=swarm_id,
+            index=idx + 1,
+            model=str(req_model),
+            provider=str(req_provider),
+            objective=task_text,
+            log_tail=[],
+        )
 
     def _run_one(entry):
         idx, task_id, label, spec, task_text = entry
         if not task_text:
-            _update_subagent_status(engine, task_id, label, "failed", "Empty task")
+            _update_subagent_status(engine, task_id, label, "failed", "Empty task", swarm_id=swarm_id, index=idx + 1)
             return idx, f"[{label}] Error: Empty task."
 
-        _update_subagent_status(engine, task_id, label, "running", task_text[:60])
+        log_tail: List[str] = []
+        _update_subagent_status(
+            engine, task_id, label, "running", task_text[:80],
+            swarm_id=swarm_id, index=idx + 1, current_tool="initializing",
+        )
         wt_base_dir: Optional[Path] = None
         wt_dir: Optional[Path] = None
         branch_name: Optional[str] = None
         diff_report = ""
+        diff_preview = ""
 
         try:
             from sarathi_core.engine import SarathiEngine
@@ -1040,28 +1156,57 @@ def delegate_tasks(
                 target_workdir = str(wt_dir)
 
             child_engine = SarathiEngine()
+            child_engine.set_model(
+                model_name=getattr(engine, "model_name", child_engine.model_name),
+                base_url=getattr(engine, "base_url", child_engine.base_url),
+                api_key=getattr(engine, "api_key", child_engine.api_key),
+                ctx_size=getattr(engine, "ctx_size", child_engine.ctx_size),
+                provider_name=getattr(engine, "active_provider", child_engine.active_provider),
+            )
             child_engine.initialize(quiet=True)
-            child_engine.active_provider = engine.active_provider
-            child_engine.model_name = engine.model_name
-            child_engine.base_url = engine.base_url
-            child_engine.api_key = engine.api_key
-            child_engine.ctx_size = engine.ctx_size
             child_engine.working_dir = target_workdir
             child_engine.guardrail = SarathiGuardrail(working_dir=target_workdir)
             child_engine.execution_mode = getattr(engine, "execution_mode", "build")
             child_engine.conversation_history = []
 
-            # Apply model / provider overrides if supplied
+            # Apply model / provider overrides safely (with parent fallback if unreachable)
             req_model = spec.get("model") or getattr(engine, "subagent_default_model", None) or engine.config.get("agentic", {}).get("subagent_model")
             req_provider = spec.get("provider") or getattr(engine, "subagent_default_provider", None) or engine.config.get("agentic", {}).get("subagent_provider")
-            if req_provider or req_model:
-                providers = child_engine.config.get("providers", {})
-                if req_provider and str(req_provider).lower() in providers:
-                    child_engine.switch_provider(str(req_provider).lower(), custom_model=req_model)
-                elif req_model and str(req_model).lower() in providers:
-                    child_engine.switch_provider(str(req_model).lower())
-                elif req_model:
-                    child_engine.set_model(model_name=str(req_model))
+            _configure_subagent_model(child_engine, engine, req_model=req_model, req_provider=req_provider)
+
+            # Update resolved model/provider & worktree branch
+            _update_subagent_status(
+                engine, task_id, label, "running", "Executing task...",
+                swarm_id=swarm_id,
+                index=idx + 1,
+                model=child_engine.model_name,
+                provider=child_engine.active_provider,
+                current_tool="thinking",
+                worktree_branch=branch_name or "",
+            )
+
+            # Lightweight tool-call hook for live visualizer telemetry
+            last_emit = [0.0]
+
+            def _child_tool_cb(tool_name, tool_args=None, tool_result=None):
+                now_t = time.monotonic()
+                entry_line = f"{tool_name}: {str(tool_result)[:140]}" if tool_result is not None else f"Calling {tool_name}..."
+                log_tail.append(entry_line)
+                if len(log_tail) > 12:
+                    del log_tail[:-12]
+                if now_t - last_emit[0] >= 0.12 or tool_result is not None:
+                    last_emit[0] = now_t
+                    _update_subagent_status(
+                        engine, task_id, label, "running", entry_line[:100],
+                        swarm_id=swarm_id,
+                        index=idx + 1,
+                        model=child_engine.model_name,
+                        provider=child_engine.active_provider,
+                        current_tool=str(tool_name),
+                        log_tail=list(log_tail),
+                    )
+
+            child_engine.tool_callback = _child_tool_cb
 
             # Filter allowed tools and block recursive delegation
             tools_subset = str(spec.get("tools_subset") or "")
@@ -1102,11 +1247,23 @@ def delegate_tasks(
                 if status_res.stdout.strip():
                     parts.append(f"Changed files:\n{status_res.stdout.strip()}")
                 if diff_res.stdout.strip():
-                    parts.append(f"Diff:\n```diff\n{diff_res.stdout.strip()[:4000]}\n```")
+                    diff_preview = diff_res.stdout.strip()[:4000]
+                    parts.append(f"Diff:\n```diff\n{diff_preview}\n```")
                 if parts:
                     diff_report = "\n" + "\n".join(parts)
 
-            _update_subagent_status(engine, task_id, label, "completed", "Done")
+            log_tail.append(f"Completed: {str(outcome)[:180]}")
+            _update_subagent_status(
+                engine, task_id, label, "completed", str(outcome)[:140],
+                swarm_id=swarm_id,
+                index=idx + 1,
+                model=child_engine.model_name,
+                provider=child_engine.active_provider,
+                current_tool="done",
+                log_tail=list(log_tail),
+                worktree_branch=branch_name or "",
+                diff_preview=diff_preview,
+            )
             return idx, (
                 f"### {label} ({child_engine.model_name})\n"
                 f"Status: completed\n"
@@ -1115,7 +1272,15 @@ def delegate_tasks(
             )
 
         except Exception as e:
-            _update_subagent_status(engine, task_id, label, "failed", str(e)[:120])
+            log_tail.append(f"Error: {str(e)[:180]}")
+            _update_subagent_status(
+                engine, task_id, label, "failed", str(e)[:140],
+                swarm_id=swarm_id,
+                index=idx + 1,
+                current_tool="error",
+                log_tail=list(log_tail),
+                worktree_branch=branch_name or "",
+            )
             return idx, f"### {label}\nStatus: failed\nError: {e}"
         finally:
             if worktree and wt_dir and branch_name:

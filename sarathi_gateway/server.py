@@ -177,6 +177,38 @@ def delete_session(session_id: str):
             pass
     return {"status": "ok", "deleted": session_id}
 
+@app.get("/api/subagents")
+def get_subagents_status(session_id: Optional[str] = None):
+    """Returns the latest active/recent subagent swarm snapshot for the Live Swarm Visualizer."""
+    workers = []
+    swarm_id = ""
+    if session_id and session_id in _sessions:
+        eng = _sessions[session_id].get("engine")
+        if eng:
+            lock = getattr(eng, "_subagent_status_lock", None)
+            if lock:
+                with lock:
+                    workers = list(getattr(eng, "subagent_statuses", {}).values())
+            else:
+                workers = list(getattr(eng, "subagent_statuses", {}).values())
+            swarm_id = getattr(eng, "_active_swarm_id", "")
+    else:
+        eng = get_engine()
+        workers = list(getattr(eng, "subagent_statuses", {}).values())
+        swarm_id = getattr(eng, "_active_swarm_id", "")
+        if not workers:
+            for s_data in _sessions.values():
+                if s_data.get("is_incognito"):
+                    continue
+                s_eng = s_data.get("engine")
+                if s_eng and getattr(s_eng, "subagent_statuses", None):
+                    workers = list(s_eng.subagent_statuses.values())
+                    swarm_id = getattr(s_eng, "_active_swarm_id", "")
+                    break
+    workers.sort(key=lambda w: w.get("index", 0))
+    return {"status": "ok", "swarm_id": swarm_id, "workers": workers}
+
+
 @app.get("/api/status", response_model=SystemStatusResponse)
 def get_system_status():
     eng = get_engine()
@@ -555,11 +587,22 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                 cancel_evt = threading.Event()
                 eng.cancellation_event = cancel_evt
 
+                def swarm_cb(workers_snapshot):
+                    msg_queue.put({
+                        "type": "swarm_status",
+                        "payload": {
+                            "swarm_id": getattr(eng, "_active_swarm_id", ""),
+                            "session_id": session_id,
+                            "workers": workers_snapshot,
+                        },
+                    })
+
                 def run_turn_in_thread():
                     with sess_lock:
                         eng.token_callback = token_cb
                         eng.tool_callback = tool_cb
                         eng.hitl_callback = hitl_cb
+                        eng.subagent_status_callback = swarm_cb
                         try:
                             # Update session title from first user query if still default
                             if session.get("title") in ["New Chat", "Chat Session"] or not session.get("title"):
@@ -586,6 +629,7 @@ async def websocket_agent_endpoint(websocket: WebSocket):
                             eng.token_callback = None
                             eng.tool_callback = None
                             eng.hitl_callback = None
+                            eng.subagent_status_callback = None
                             eng.cancellation_event = None
 
                 await loop.run_in_executor(None, run_turn_in_thread)
@@ -611,12 +655,28 @@ def get_dashboard_html():
             return f.read()
     return "<h1>Sarathi Autonomous Co-Pilot Gateway Online</h1>"
 
+_uvicorn_server = None
+
+
+def stop_gateway_server() -> bool:
+    """Gracefully stops the background uvicorn WebUI gateway without exiting Sarathi TUI."""
+    global _uvicorn_server
+    if _uvicorn_server is not None:
+        _uvicorn_server.should_exit = True
+        _uvicorn_server = None
+        return True
+    return False
+
+
 def run_gateway_server(host: str = "127.0.0.1", port: int = 7700):
+    global _uvicorn_server
     import uvicorn
     print(f"\n[Sarathi Gateway] Starting server on http://{host}:{port}")
     print(f"[Sarathi Gateway] Modern Glassmorphism Dashboard: http://{host}:{port}/")
     print(f"[Sarathi Gateway] WebSocket Streaming Protocol: ws://{host}:{port}/ws/agent\n")
-    uvicorn.run(app, host=host, port=port, log_level="warning")
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
+    _uvicorn_server = uvicorn.Server(config)
+    _uvicorn_server.run()
 
 if __name__ == "__main__":
     run_gateway_server()

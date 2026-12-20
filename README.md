@@ -20,7 +20,7 @@
 
 ## Key Capabilities
 
-- **460+ Models & Multi-Model Subagents (`/model`, `/subagent`)**: Switch seamlessly between local (`llama-server`, `ollama`, Strata) and cloud (OpenRouter, Groq, Gemini, Grok, OpenAI) models. Run parallel subagents (`delegate_tasks`) with optional **git worktree isolation**.
+- **460+ Models & Parallel Agent Swarm (`/model`, `/subagent`)**: Switch seamlessly between local (`llama-server`, `ollama`, Strata) and cloud (OpenRouter, Groq, Gemini, Grok, OpenAI) models. Run parallel subagents (`delegate_tasks`) with optional **git worktree isolation**, safe parent-endpoint fallback, and live Swarm Visualizer telemetry.
 - **Safety, Plan Mode & Checkpoints (`/plan`, `/build`, `/rollback`)**: Read-only `/plan` mode, auto-saved git checkpoints with `/rollback`, Tirith HITL approvals, secret redaction, and persistent `audit.log`.
 - **Sandboxed Execution & LSP (`execute_code`, `lsp.py`)**: Isolated Python sandbox with strict env-var allowlisting, timeout process-tree cleanup, and optional Docker backend. Automatic post-edit LSP diagnostics (`pyright`, `typescript-language-server`).
 - **Codebase Intelligence & KV Cache Lock (`@map`, `get_repo_map`)**: Compact AST repo-map indexing and deterministic static system prompt prefixes for maximum local KV cache hit rates.
@@ -34,7 +34,7 @@
 
 ## Modern WebUI
 
-Sarathi includes a fast, dark-mode WebUI dashboard (`sarathi.py --ui` or `/ui` from the CLI) inspired by `llama.cpp`. It features real-time token streaming over WebSockets, multi-session browser tabs, an interactive Settings modal (generation parameters, tool toggles, and multi-model subagent configuration), ephemeral incognito chats, and live HITL security approval prompts.
+Sarathi includes a fast, dark-mode WebUI dashboard (`sarathi.py --ui` or `/ui` from the CLI) inspired by `llama.cpp`. It features real-time token streaming over WebSockets, a **Live Parallel Swarm Visualizer** (`Swarm` sidebar + split-pane Overview, Inspector, and Worktree Diffs), collapsed tool-call logs (`Preparing Tool Calls (n)`), multi-session browser tabs with auto-generated titles, session-scoped working directories (`/cwd`), an interactive Settings modal, ephemeral incognito chats, and live HITL security approval prompts. While running `/ui`, press `h` in the TUI for command mode (`clear` or `exit` WebUI).
 
 <p align="center">
   <img src="assets/webui.png" alt="Sarathi WebUI" width="800" />

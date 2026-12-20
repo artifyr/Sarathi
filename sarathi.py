@@ -147,7 +147,31 @@ def main():
                 show_help()
                 continue
 
-            # Command Routing via registry
+            # Command Routing via registry (including 'h' command-enter mode while /ui is running)
+            if cmd_lower == "h" and getattr(engine, "ui_running", False):
+                console.print("[bold cyan][UI Command Mode][/bold cyan] Type [bold yellow]clear[/bold yellow] or [bold yellow]exit[/bold yellow] (Ctrl+C to cancel):")
+                try:
+                    sub_cmd = session.prompt("h> ").strip().lower()
+                except (KeyboardInterrupt, EOFError):
+                    console.print("[dim]Cancelled.[/dim]\n")
+                    continue
+                if sub_cmd == "clear":
+                    os.system("cls" if os.name == "nt" else "clear")
+                    render_dashboard(engine)
+                    console.print("\n[dim]Console cleared (session preserved). WebUI still running.[/dim]\n")
+                elif sub_cmd == "exit":
+                    from sarathi_gateway.server import stop_gateway_server
+                    stop_gateway_server()
+                    engine.ui_running = False
+                    console.print("\n[bold green][OK] WebUI server stopped. Returned to Sarathi TUI.[/bold green]\n")
+                else:
+                    console.print(f"[dim]Unknown command '{sub_cmd}'. Use: clear, exit (or Ctrl+C to cancel).[/dim]\n")
+                continue
+
+            if cmd_lower in ("h clear", "h exit", "h help") and getattr(engine, "ui_running", False):
+                commands.execute(user_input, engine, render_dashboard)
+                continue
+
             if user_input.startswith("/") or os.path.exists(user_input.strip('"\'')):
                 handled = commands.execute(user_input, engine, render_dashboard)
                 if handled:

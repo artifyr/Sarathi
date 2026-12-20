@@ -29,6 +29,25 @@ class CommandRegistry:
             self.handle_drag_and_drop_ingest(engine, clean_input)
             return True
 
+        # 1b. Quick TUI shortcuts ('h clear', 'h exit', 'h help')
+        low_input = clean_input.lower()
+        if low_input in ("h", "h help"):
+            console.print("\n[bold cyan]Quick TUI Shortcuts:[/bold cyan]")
+            console.print("  [bold yellow]h clear[/bold yellow] : Clear console while keeping the Sarathi header")
+            console.print("  [bold yellow]h exit[/bold yellow]  : Exit Sarathi / UI mode\n")
+            return True
+        if low_input == "h clear":
+            os.system("cls" if os.name == "nt" else "clear")
+            render_header_fn(engine)
+            console.print("\n[dim]Console cleared (session preserved). Type /help for commands.[/dim]\n")
+            return True
+        if low_input == "h exit":
+            from sarathi_gateway.server import stop_gateway_server
+            stop_gateway_server()
+            engine.ui_running = False
+            console.print("\n[bold green][OK] WebUI server stopped. Returned to Sarathi TUI.[/bold green]\n")
+            return True
+
         # 2. Check for explicit slash commands
         if clean_input.startswith("/"):
             parts = clean_input.split(" ", 1)
@@ -328,10 +347,8 @@ def cmd_cwd(engine, args: str, render_header_fn):
     try:
         new_dir = engine.guardrail.set_working_dir(path)
         engine.working_dir = str(new_dir)
-        engine.config["paths"]["working_dir"] = str(new_dir)
-        config_manager.save_config(engine.config)
         render_header_fn(engine)
-        console.print(f"\n[bold green][OK] Guardrail Working Directory updated to:[/] {engine.guardrail.working_dir}\n")
+        console.print(f"\n[bold green][OK] Session Working Directory updated to:[/] {engine.guardrail.working_dir} [dim](scoped to this chat; config.yaml unchanged)[/dim]\n")
     except Exception as e:
         console.print(f"\n[bold red]Error updating CWD: {e}[/bold red]\n")
 
@@ -466,10 +483,12 @@ def cmd_ui(engine, args: str, render_header_fn):
 
     t = threading.Thread(target=start_srv, daemon=True)
     t.start()
+    engine.ui_running = True
 
     console.print(Panel(
         f"[bold cyan]Sarathi Web Gateway & Glassmorphic Dashboard Online[/bold cyan]\n\n"
         f"- Local Dashboard: [bold white]http://127.0.0.1:{port}/[/bold white]\n"
+        f"- Quick TUI shortcuts: [bold yellow]h clear[/bold yellow] (clear screen, keep header) · [bold yellow]h exit[/bold yellow] (exit)\n"
         f"- Real-time WebSocket: [dim]ws://127.0.0.1:{port}/ws/agent[/dim]\n"
         f"- REST API Docs: [dim]http://127.0.0.1:{port}/docs[/dim]\n\n"
         f"[dim green]Running headlessly in the background. Open http://127.0.0.1:{port}/ in your browser.[/dim green]",

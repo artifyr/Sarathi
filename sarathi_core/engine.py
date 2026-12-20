@@ -65,6 +65,7 @@ class SarathiEngine:
         
         paths_cfg = self.config.get("paths", {})
         working_dir = paths_cfg.get("working_dir", ".")
+        self.default_working_dir = working_dir
         self.working_dir = working_dir
         memory_dir = paths_cfg.get("memory_dir", "./sarathi_memory")
         
@@ -523,6 +524,12 @@ class SarathiEngine:
 
     def clear_session(self):
         self.conversation_history.clear()
+        default_dir = getattr(self, "default_working_dir", None) or self.config.get("paths", {}).get("working_dir", ".")
+        try:
+            reset_dir = self.guardrail.set_working_dir(default_dir)
+            self.working_dir = str(reset_dir)
+        except Exception:
+            self.working_dir = default_dir
 
     def _auto_learn_check(self, user_query: str):
         if getattr(self, "incognito_mode", False):
@@ -738,7 +745,8 @@ class SarathiEngine:
             "You can invoke tools multiple times across successive steps until the objective is completed.\n"
             "OUTPUT FORMATTING MANDATE:\n"
             "- When writing explanations, use clean, readable technical prose.\n"
-            "- CRITICAL FOR CODE & SCRIPTS: Whenever outputting code, HTML, CSS, JavaScript, shell commands, or configuration snippets, ALWAYS wrap them in standard Markdown fenced code blocks with the language identifier (e.g. ```html ... ```, ```python ... ```, ```bash ... ```) so that the user interface can highlight syntax and provide copy buttons.\n\n"
+            "- CRITICAL FOR CODE & SCRIPTS: Whenever outputting code, HTML, CSS, JavaScript, shell commands, or configuration snippets, ALWAYS wrap them in standard Markdown fenced code blocks with the language identifier (e.g. ```html ... ```, ```python ... ```, ```bash ... ```) so that the user interface can highlight syntax and provide copy buttons.\n"
+            "- ALWAYS wrap any file or directory paths (e.g. `D:\\Coding\\LLM\\Sarathi`, `src/app.py`) in inline backticks or a fenced code block.\n\n"
         )
 
         # Dynamic suffix (placed after static prefix to maximize KV cache hits)
