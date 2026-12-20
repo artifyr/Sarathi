@@ -3334,7 +3334,7 @@
                                     <line x1="12" y1="22.08" x2="12" y2="12"></line>
                                 </svg>
                                 <span id="box-model-name">sarathi</span>
-                                <span class="thinking-effort-pill" id="thinking-effort-label">· Medium</span>
+                                <span class="thinking-effort-pill" id="thinking-effort-label">· Low</span>
                                 <span class="badge-lightbulb" id="badge-lightbulb" title="Thinking level">
                                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
                                         <path d="M9 18h6v-2H9v2zm3-16a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"></path>
@@ -4523,12 +4523,12 @@
             }
         });
 
-        let currentThinkingEffort = localStorage.getItem('sarathi_thinking_effort') || 'medium';
+        let currentThinkingEffort = localStorage.getItem('sarathi_thinking_effort') || 'low';
 
         function renderThinkingEffortUI(level) {
             const norm = ['none', 'low', 'medium', 'high'].includes(String(level).toLowerCase())
                 ? String(level).toLowerCase()
-                : 'medium';
+                : 'low';
             currentThinkingEffort = norm;
             const labelMap = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' };
             const pill = document.getElementById('thinking-effort-label');

@@ -1112,9 +1112,9 @@ class SarathiEngine:
                 optimized_messages = tiny_juice.compress_messages(self.conversation_history)
 
                 gen_cfg = self.config.get("generation", {})
-                thinking_effort = str(gen_cfg.get("thinking_effort", "medium") or "medium").strip().lower()
+                thinking_effort = str(gen_cfg.get("thinking_effort", "low") or "low").strip().lower()
                 if thinking_effort not in ("none", "low", "medium", "high"):
-                    thinking_effort = "medium"
+                    thinking_effort = "low"
 
                 _thinking_hints = {
                     "none": "Thinking Effort: NONE — skip internal chain-of-thought and respond directly and concisely.",
@@ -1139,8 +1139,9 @@ class SarathiEngine:
                     gen_kwargs["top_p"] = float(gen_cfg["top_p"])
                 # Extra parameters supported by llama-server and OpenAI-compatible gateways
                 extra_body = {}
-                if str(getattr(self, "active_provider", "")).lower() in ("openrouter", "openai", "gemini", "groq"):
-                    extra_body["reasoning_effort"] = thinking_effort
+                extra_body["reasoning_effort"] = thinking_effort
+                if thinking_effort == "none" and str(getattr(self, "active_provider", "")).lower() in ("local", "ollama", "lmstudio"):
+                    extra_body["chat_template_kwargs"] = {"enable_thinking": False}
                 if "top_k" in gen_cfg and gen_cfg["top_k"] is not None:
                     extra_body["top_k"] = int(gen_cfg["top_k"])
                 if "min_p" in gen_cfg and gen_cfg["min_p"] is not None:

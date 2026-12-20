@@ -246,13 +246,13 @@ def steer_active_agent(req: SteerRequest):
 
 class ThinkingEffortRequest(BaseModel):
     session_id: Optional[str] = None
-    thinking_effort: str = "medium"
+    thinking_effort: str = "low"
 
 
 @app.post("/api/thinking")
 def set_thinking_effort(req: ThinkingEffortRequest):
     """Dynamically updates thinking_effort ('none', 'low', 'medium', 'high') for the active model."""
-    effort = str(req.thinking_effort or "medium").strip().lower()
+    effort = str(req.thinking_effort or "low").strip().lower()
     if effort not in ("none", "low", "medium", "high"):
         raise HTTPException(status_code=400, detail="Invalid thinking_effort. Use: none, low, medium, high.")
 
@@ -281,7 +281,7 @@ def get_system_status():
         ctx_size=eng.ctx_size or 16384,
         working_dir=str(eng.guardrail.working_dir),
         security_mode=sec_cfg.get("mode", "moderate"),
-        thinking_effort=str(gen_cfg.get("thinking_effort", "medium") or "medium").lower(),
+        thinking_effort=str(gen_cfg.get("thinking_effort", "low") or "low").lower(),
     )
 
 @app.get("/api/memory")
