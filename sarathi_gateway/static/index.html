@@ -3952,6 +3952,7 @@
         }
 
         function showMainEmptyState() {
+            if (typeof resetSwarmState === 'function') resetSwarmState();
             const messagesDiv = document.getElementById('messages');
             if (!messagesDiv) return;
             messagesDiv.innerHTML = `
@@ -4195,7 +4196,9 @@
             }
             connectWebSocket();
 
+            if (typeof resetSwarmState === 'function') resetSwarmState();
             await loadSessionHistory(newSessionId);
+            if (typeof refreshSwarmSnapshot === 'function') refreshSwarmSnapshot();
             fetchSessions();
         }
 
@@ -4259,6 +4262,7 @@
             }
 
             resetMessagesToSplash();
+            if (typeof resetSwarmState === 'function') resetSwarmState();
             setGeneratingState(false);
             if (ws) {
                 try { ws.close(); } catch (e) {}
@@ -5022,6 +5026,13 @@
             else renderSwarmVisualizer();
         }
 
+        function resetSwarmState() {
+            swarmState.swarmId = '';
+            swarmState.workers = [];
+            swarmState.selectedWorkerId = null;
+            renderSwarmVisualizer();
+        }
+
         async function refreshSwarmSnapshot() {
             try {
                 const q = currentSessionId ? `?session_id=${encodeURIComponent(currentSessionId)}` : '';
@@ -5031,9 +5042,13 @@
                 if (Array.isArray(data.workers) && data.workers.length > 0) {
                     swarmState.swarmId = data.swarm_id || '';
                     swarmState.workers = data.workers;
-                    if (!swarmState.selectedWorkerId) {
+                    if (!swarmState.selectedWorkerId || !data.workers.some(w => w.id === swarmState.selectedWorkerId)) {
                         swarmState.selectedWorkerId = data.workers[0].id;
                     }
+                } else {
+                    swarmState.swarmId = '';
+                    swarmState.workers = [];
+                    swarmState.selectedWorkerId = null;
                 }
                 renderSwarmVisualizer();
             } catch (e) {}

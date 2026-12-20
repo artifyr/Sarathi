@@ -182,16 +182,17 @@ def get_subagents_status(session_id: Optional[str] = None):
     """Returns the latest active/recent subagent swarm snapshot for the Live Swarm Visualizer."""
     workers = []
     swarm_id = ""
-    if session_id and session_id in _sessions:
-        eng = _sessions[session_id].get("engine")
-        if eng:
-            lock = getattr(eng, "_subagent_status_lock", None)
-            if lock:
-                with lock:
+    if session_id:
+        if session_id in _sessions:
+            eng = _sessions[session_id].get("engine")
+            if eng:
+                lock = getattr(eng, "_subagent_status_lock", None)
+                if lock:
+                    with lock:
+                        workers = list(getattr(eng, "subagent_statuses", {}).values())
+                else:
                     workers = list(getattr(eng, "subagent_statuses", {}).values())
-            else:
-                workers = list(getattr(eng, "subagent_statuses", {}).values())
-            swarm_id = getattr(eng, "_active_swarm_id", "")
+                swarm_id = getattr(eng, "_active_swarm_id", "")
     else:
         eng = get_engine()
         workers = list(getattr(eng, "subagent_statuses", {}).values())
