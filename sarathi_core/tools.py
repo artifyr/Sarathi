@@ -569,7 +569,7 @@ def run_command(engine, command: str, cwd: str = "", timeout_seconds: int = 45) 
 def get_runtime_info(engine) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     uptime_sec = time.time() - engine.start_time
-    cpu_usage = psutil.cpu_percent()
+    cpu_usage = psutil.cpu_percent(interval=0.2)
     ram = psutil.virtual_memory()
     
     return (
