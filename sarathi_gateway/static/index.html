@@ -3445,7 +3445,7 @@
                     <div class="settings-field-group">
                         <label class="settings-label">Subagent Model</label>
                         <input type="text" class="settings-input" id="setting-subagent-model" placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free, gpt-4o-mini (leave blank to inherit parent)">
-                        <div class="settings-subtext">Target model for background subagents delegated via <code>delegate_task</code> or <code>/subagent</code>. Leave blank to inherit the main conversational model.</div>
+                        <div class="settings-subtext">Target model for background subagents delegated via <code>delegate_task</code> or <code>/swarm</code>. Leave blank to inherit the main conversational model.</div>
                     </div>
 
                     <div class="settings-field-group">
@@ -4761,7 +4761,7 @@
             { cmd: "/clear", desc: "Clear chat history and reset context window" },
             { cmd: "/new", desc: "Alias for /clear to start a fresh turn" },
             { cmd: "/schedule", desc: "Manage background cron jobs: /schedule [list|add|remove]" },
-            { cmd: "/subagent", desc: "Inspect or configure subagent model & provider: /subagent [model|provider|reset|run]" },
+            { cmd: "/swarm", desc: "Inspect or configure swarm subagent model & provider: /swarm [model|provider|reset|run]" },
             { cmd: "/plan", desc: "Switch to read-only Plan Mode (disable mutating tools)" },
             { cmd: "/build", desc: "Switch to Build Mode (enable editing and commands)" },
             { cmd: "/rollback", desc: "Revert workspace to the last auto-saved git checkpoint" },

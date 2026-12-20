@@ -566,7 +566,7 @@ def cmd_schedule(engine, args: str, render_header_fn):
     else:
         console.print(f"[bold red]Unknown /schedule action '{subcmd}'. Use: list, add, remove[/bold red]")
 
-@commands.register("/subagent", "Inspect or configure subagent execution model & provider: /subagent [model|provider|reset|run <prompt>]")
+@commands.register("/swarm", "Inspect or configure swarm/subagent execution model & provider: /swarm [model|provider|reset|run <prompt>]")
 def cmd_subagent(engine, args: str, render_header_fn):
     parts = [p.strip() for p in args.split() if p.strip()]
     subcmd = parts[0].lower() if parts else "status"
@@ -584,16 +584,16 @@ def cmd_subagent(engine, args: str, render_header_fn):
             f"  - Parent Active Model: [dim]{engine.model_name} ({engine.active_provider})[/dim]",
             f"",
             f"[dim]Commands:[/dim]",
-            f"  /subagent model <model_name>      Set dedicated subagent model",
-            f"  /subagent provider <provider>     Set subagent provider (local, groq, openrouter, etc.)",
-            f"  /subagent reset                   Reset subagent to inherit parent model dynamically",
-            f"  /subagent run <task>              Execute a test subagent turn immediately"
+            f"  /swarm model <model_name>         Set dedicated swarm subagent model",
+            f"  /swarm provider <provider>        Set swarm subagent provider (local, groq, openrouter, etc.)",
+            f"  /swarm reset                      Reset swarm subagent to inherit parent model dynamically",
+            f"  /swarm run <task>                 Execute a test swarm subagent turn immediately"
         ]
         console.print(Panel("\n".join(info_lines), title="Sarathi Subagent Orchestrator", border_style="cyan"))
 
     elif subcmd in ["model", "set-model"]:
         if len(parts) < 2:
-            console.print("\n[bold yellow]Usage:[/] /subagent model <model_name>\nExample: /subagent model llama-3.3-70b-versatile\n")
+            console.print("\n[bold yellow]Usage:[/] /swarm model <model_name>\nExample: /swarm model llama-3.3-70b-versatile\n")
             return
         target_model = parts[1]
         engine.subagent_default_model = target_model
@@ -603,7 +603,7 @@ def cmd_subagent(engine, args: str, render_header_fn):
 
     elif subcmd in ["provider", "set-provider"]:
         if len(parts) < 2:
-            console.print("\n[bold yellow]Usage:[/] /subagent provider <provider_name>\nExample: /subagent provider groq\n")
+            console.print("\n[bold yellow]Usage:[/] /swarm provider <provider_name>\nExample: /swarm provider groq\n")
             return
         target_prov = parts[1].lower()
         providers = engine.config.get("providers", {})
@@ -628,7 +628,7 @@ def cmd_subagent(engine, args: str, render_header_fn):
 
     elif subcmd in ["run", "exec", "test"]:
         if len(parts) < 2:
-            console.print("\n[bold yellow]Usage:[/] /subagent run <task description>\n")
+            console.print("\n[bold yellow]Usage:[/] /swarm run <task description>\n")
             return
         task_prompt = " ".join(parts[1:])
         console.print(f"\n[bold cyan][*] Spawning subagent for task: {task_prompt}[/bold cyan]")
@@ -637,7 +637,7 @@ def cmd_subagent(engine, args: str, render_header_fn):
         console.print(f"\n{res}\n")
 
     else:
-        console.print(f"[bold red]Unknown /subagent action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
+        console.print(f"[bold red]Unknown /swarm action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
 @commands.register("/plan", "Switches Sarathi to read-only Plan Mode (mutating tools disabled).")
 def cmd_plan(engine, args: str, render_header_fn):

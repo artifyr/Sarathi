@@ -20,7 +20,7 @@
 
 ## Key Capabilities
 
-- **460+ Models & Parallel Agent Swarm (`/model`, `/subagent`)**: Switch seamlessly between local (`llama-server`, `ollama`, Strata) and cloud (OpenRouter, Groq, Gemini, Grok, OpenAI) models. Run parallel subagents (`delegate_tasks`) with optional **git worktree isolation**, safe parent-endpoint fallback, and live Swarm Visualizer telemetry.
+- **460+ Models & Parallel Agent Swarm (`/model`, `/swarm`)**: Switch seamlessly between local (`llama-server`, `ollama`, Strata) and cloud (OpenRouter, Groq, Gemini, Grok, OpenAI) models. Run parallel subagents (`delegate_tasks`) with optional **git worktree isolation**, safe parent-endpoint fallback, and live Swarm Visualizer telemetry.
 - **Safety, Plan Mode & Checkpoints (`/plan`, `/build`, `/rollback`)**: Read-only `/plan` mode, auto-saved git checkpoints with `/rollback`, Tirith HITL approvals, secret redaction, and persistent `audit.log`.
 - **Sandboxed Execution & LSP (`execute_code`, `lsp.py`)**: Isolated Python sandbox with strict env-var allowlisting, timeout process-tree cleanup, and optional Docker backend. Automatic post-edit LSP diagnostics (`pyright`, `typescript-language-server`).
 - **Codebase Intelligence & KV Cache Lock (`@map`, `get_repo_map`)**: Compact AST repo-map indexing and deterministic static system prompt prefixes for maximum local KV cache hit rates.
