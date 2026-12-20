@@ -4382,9 +4382,47 @@
             }
         });
 
+        async function steerFromInspector(roleSlug) {
+            const inp = document.getElementById('inspector-steer-input');
+            if (!inp) return;
+            const msg = inp.value.trim();
+            if (!msg) return;
+            inp.value = '';
+            const targetTag = roleSlug ? `@${roleSlug}` : '';
+            await sendSteerCommand(`/steer ${targetTag} ${msg}`.trim());
+        }
+
+        async function sendSteerCommand(steerText) {
+            try {
+                const res = await fetch('/api/steer', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        command: steerText
+                    })
+                });
+                const data = await res.json();
+                if (typeof showToast === 'function') {
+                    showToast(data.ok ? `✓ ${data.message}` : `⚠ ${data.message || 'No matching running subagent'}`);
+                }
+            } catch (e) {
+                if (typeof showToast === 'function') showToast('✕ Failed to send steer direction');
+            }
+        }
+
         function sendMessage(customQuery = null) {
             const input = document.getElementById('user-input');
             let text = (customQuery !== null) ? customQuery : input.value.trim();
+
+            if (text && text.toLowerCase().startsWith('/steer')) {
+                if (customQuery === null) {
+                    input.value = '';
+                    input.style.height = 'auto';
+                }
+                sendSteerCommand(text);
+                return;
+            }
             
             if (pendingAttachments.length > 0) {
                 const fileContext = pendingAttachments.map(a => `[Attached File: ${a.path}]`).join('\n');
@@ -4766,6 +4804,7 @@
             { cmd: "/new", desc: "Alias for /clear to start a fresh turn" },
             { cmd: "/schedule", desc: "Manage background cron jobs: /schedule [list|add|remove]" },
             { cmd: "/swarm", desc: "Inspect or configure swarm subagent model & provider: /swarm [model|provider|reset|run]" },
+            { cmd: "/steer", desc: "Redirect a running subagent or active turn mid-task: /steer [@role|@name] <direction>" },
             { cmd: "/plan", desc: "Switch to read-only Plan Mode (disable mutating tools)" },
             { cmd: "/build", desc: "Switch to Build Mode (enable editing and commands)" },
             { cmd: "/rollback", desc: "Revert workspace to the last auto-saved git checkpoint" },
@@ -4785,22 +4824,90 @@
             textarea.style.height = Math.min(textarea.scrollHeight, 180) + 'px';
         }
 
-        let activeSlashRange = null; // { start, end } of the active /token
+        function getDynamicMentionItems() {
+            const items = [];
+            const seen = new Set();
+            const workers = (typeof swarmState !== 'undefined' && Array.isArray(swarmState.workers)) ? swarmState.workers : [];
+            const activeWorkers = workers.filter(w => w.status === 'running' || w.status === 'queued');
+            const pool = activeWorkers.length > 0 ? activeWorkers : workers;
+
+            if (pool.length > 0) {
+                items.push({ cmd: '@all', desc: `Steer all ${pool.length} active swarm agents & main turn` });
+                seen.add('@all');
+            }
+
+            pool.forEach(w => {
+                const roleRaw = String(w.role || '').trim();
+                const labelRaw = String(w.label || '').trim();
+                const statusTag = w.status ? ` (${w.status})` : '';
+                if (roleRaw) {
+                    const roleSlug = '@' + roleRaw.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                    if (roleSlug.length > 1 && !seen.has(roleSlug)) {
+                        seen.add(roleSlug);
+                        items.push({
+                            cmd: roleSlug,
+                            desc: `Role: ${roleRaw}${labelRaw && labelRaw !== roleRaw ? ` · ${labelRaw}` : ''}${statusTag}`,
+                        });
+                    }
+                }
+                if (labelRaw) {
+                    const labelSlug = '@' + labelRaw.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+                    if (labelSlug.length > 1 && !seen.has(labelSlug)) {
+                        seen.add(labelSlug);
+                        items.push({
+                            cmd: labelSlug,
+                            desc: `Subagent: ${labelRaw}${roleRaw && roleRaw !== labelRaw ? ` (${roleRaw})` : ''}${statusTag}`,
+                        });
+                    }
+                }
+            });
+
+            const staticMentions = [
+                { cmd: '@map', desc: 'Inject compact AST repository map into prompt' },
+                { cmd: '@diff', desc: 'Attach current uncommitted git diff' },
+                { cmd: '@file', desc: 'Attach a workspace file path (@file:path)' },
+                { cmd: '@folder', desc: 'Attach a workspace folder listing (@folder:path)' },
+            ];
+            staticMentions.forEach(m => {
+                if (!seen.has(m.cmd)) items.push(m);
+            });
+            return items;
+        }
+
+        let activeSlashRange = null; // { start, end } of the active /token or @token
 
         function updateSlashAutocomplete() {
             autoResizeTextarea(inputField);
             const val = inputField.value;
             const cursor = typeof inputField.selectionStart === 'number' ? inputField.selectionStart : val.length;
             const beforeCursor = val.slice(0, cursor);
-            // Match a /command token at start of input or immediately after whitespace/newline
-            const match = beforeCursor.match(/(?:^|[\s\n])(\/[a-zA-Z0-9_-]*)$/);
-            if (match) {
-                const token = match[1];
+            // Match a /command or @mention token at start of input or immediately after whitespace/newline
+            const slashMatch = beforeCursor.match(/(?:^|[\s\n])(\/[a-zA-Z0-9_-]*)$/);
+            const mentionMatch = !slashMatch ? beforeCursor.match(/(?:^|[\s\n])(@[a-zA-Z0-9_-]*)$/) : null;
+
+            if (slashMatch) {
+                const token = slashMatch[1];
                 const tokenStart = cursor - token.length;
                 const query = token.slice(1).toLowerCase();
                 filteredCommands = SLASH_COMMANDS.filter(c =>
                     c.cmd.toLowerCase().includes(token.toLowerCase()) ||
                     (query && c.desc.toLowerCase().includes(query))
+                );
+
+                if (filteredCommands.length > 0) {
+                    activeSlashRange = { start: tokenStart, end: cursor };
+                    renderSlashMenu();
+                    slashPopup.classList.add('visible');
+                    return;
+                }
+            } else if (mentionMatch) {
+                const token = mentionMatch[1];
+                const tokenStart = cursor - token.length;
+                const query = token.slice(1).toLowerCase();
+                const allMentions = getDynamicMentionItems();
+                filteredCommands = allMentions.filter(m =>
+                    m.cmd.toLowerCase().includes(token.toLowerCase()) ||
+                    (query && m.desc.toLowerCase().includes(query))
                 );
 
                 if (filteredCommands.length > 0) {
@@ -4896,7 +5003,8 @@
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 closeSlashPopup();
-                if (!isGenerating) {
+                const isSteer = inputField.value.trim().toLowerCase().startsWith('/steer');
+                if (!isGenerating || isSteer) {
                     sendMessage();
                 }
             }
@@ -5214,6 +5322,13 @@
                     <div class="swarm-inspector-box">
                         <div class="swarm-inspector-label">Live Tool Log (${escapeHtml(selected.current_tool || 'idle')})</div>
                         <pre class="swarm-log-pre">${escapeHtml(logs)}</pre>
+                    </div>
+                    <div class="swarm-inspector-box">
+                        <div class="swarm-inspector-label">Steer ${escapeHtml(selected.role || selected.label || 'Worker')}</div>
+                        <div style="display:flex;gap:6px;margin-top:4px;">
+                            <input id="inspector-steer-input" type="text" placeholder="Give direction while running..." style="flex:1;background:#111216;border:1px solid rgba(255,255,255,0.1);border-radius:8px;padding:6px 10px;color:#f4f4f5;font-size:0.75rem;outline:none;" onkeydown="if(event.key==='Enter'){event.preventDefault();steerFromInspector('${escapeHtml((selected.role || selected.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '_'))}');}" />
+                            <button class="inline-swarm-toggle-btn" onclick="steerFromInspector('${escapeHtml((selected.role || selected.label || '').toLowerCase().replace(/[^a-z0-9]+/g, '_'))}')">Steer</button>
+                        </div>
                     </div>
                 `;
             } else {

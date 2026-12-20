@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from sarathi_core.engine import SarathiEngine
+from pydantic import BaseModel
 from sarathi_gateway.protocol import ChatTurnRequest, HITLApprovalResponse, SystemStatusResponse
 
 app = FastAPI(
@@ -208,6 +209,39 @@ def get_subagents_status(session_id: Optional[str] = None):
                     break
     workers.sort(key=lambda w: w.get("index", 0))
     return {"status": "ok", "swarm_id": swarm_id, "workers": workers}
+
+
+class SteerRequest(BaseModel):
+    session_id: Optional[str] = None
+    target: str = ""
+    instruction: str = ""
+    command: Optional[str] = None
+
+
+@app.post("/api/steer")
+def steer_active_agent(req: SteerRequest):
+    """Non-blocking endpoint to steer a running subagent (@role/@name) or active turn mid-execution."""
+    from sarathi_core.tools import steer_subagent
+
+    eng = get_engine()
+    if req.session_id and req.session_id in _sessions:
+        eng = _sessions[req.session_id].get("engine") or eng
+
+    target = str(req.target or "").strip()
+    instruction = str(req.instruction or "").strip()
+    if req.command:
+        raw = req.command.strip()
+        if raw.lower().startswith("/steer"):
+            raw = raw[6:].strip()
+        if raw.startswith("@"):
+            parts = raw.split(None, 1)
+            target = parts[0]
+            instruction = parts[1].strip() if len(parts) > 1 else ""
+        else:
+            instruction = raw
+
+    res = steer_subagent(eng, target=target, instruction=instruction)
+    return {"status": "ok" if res.get("ok") else "error", **res}
 
 
 @app.get("/api/status", response_model=SystemStatusResponse)

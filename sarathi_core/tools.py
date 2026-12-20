@@ -1239,6 +1239,16 @@ def _execute_worker_pool(
 
             child_engine.tool_callback = _child_tool_cb
 
+            # Register live subagent engine for mid-run /steer commands
+            act_lock = getattr(engine, "_subagent_status_lock", None)
+            if act_lock is not None and hasattr(engine, "_active_subagent_engines"):
+                with act_lock:
+                    engine._active_subagent_engines[task_id] = {
+                        "engine": child_engine,
+                        "label": label,
+                        "role": role,
+                    }
+
             tools_subset = str(spec.get("tools_subset") or "")
             allowed = [t.strip() for t in tools_subset.split(",") if t.strip()] if tools_subset else [
                 "read_file", "list_files", "replace_file_content", "write_file",
@@ -1318,6 +1328,10 @@ def _execute_worker_pool(
             rec = {"label": label, "role": role, "status": "failed", "output": f"Error: {e}", "task": task_text}
             return idx, rec, f"### {label}\nStatus: failed\nError: {e}"
         finally:
+            act_lock = getattr(engine, "_subagent_status_lock", None)
+            if act_lock is not None and hasattr(engine, "_active_subagent_engines"):
+                with act_lock:
+                    engine._active_subagent_engines.pop(task_id, None)
             if worktree and wt_dir and branch_name:
                 _cleanup_git_worktree(repo_root, wt_dir, branch_name)
             if wt_base_dir and wt_base_dir.exists():
@@ -1417,6 +1431,13 @@ def _run_manager_swarm(
             for t_name, t_meta in manager_engine.tools.items()
             if t_name in ("read_file", "list_files", "get_runtime_info", "get_repo_map")
         }
+        if lock is not None and hasattr(engine, "_active_subagent_engines"):
+            with lock:
+                engine._active_subagent_engines[manager_id] = {
+                    "engine": manager_engine,
+                    "label": "Manager",
+                    "role": "Manager",
+                }
 
         seed_context = ""
         if seed_tasks:
@@ -1634,6 +1655,91 @@ def _run_manager_swarm(
             log_tail=list(mgr_logs),
         )
         return f"[Sarathi Swarm Manager Error]\nStatus: failed\nError: {e}"
+    finally:
+        if lock is not None and hasattr(engine, "_active_subagent_engines"):
+            with lock:
+                engine._active_subagent_engines.pop(manager_id, None)
+
+
+def steer_subagent(engine, target: str, instruction: str) -> Dict[str, Any]:
+    """
+    Queues a live mid-turn steering direction for running subagent(s) matched by @role, @name, or task_id,
+    or for the active main engine when target is empty or @main.
+    """
+    clean_inst = str(instruction or "").strip()
+    if not clean_inst:
+        return {"ok": False, "matched": [], "message": "Steering instruction cannot be empty."}
+
+    def _norm(val: str) -> str:
+        return " ".join(str(val or "").strip().lstrip("@").lower().replace("_", " ").replace("-", " ").split())
+
+    norm_target = _norm(target)
+    matched_names: List[str] = []
+    lock = getattr(engine, "_subagent_status_lock", None)
+    active_map = getattr(engine, "_active_subagent_engines", {})
+
+    if not norm_target or norm_target == "main":
+        if hasattr(engine, "queue_steer"):
+            engine.queue_steer(clean_inst)
+        matched_names.append("Main Agent")
+        return {"ok": True, "matched": matched_names, "message": f"Steered Main Agent: {clean_inst}"}
+
+    targets_to_steer = []
+    if lock is not None:
+        with lock:
+            for tid, info in active_map.items():
+                lbl = str(info.get("label") or "")
+                rol = str(info.get("role") or "")
+                if norm_target == "all" or norm_target in (_norm(tid), _norm(lbl), _norm(rol)):
+                    targets_to_steer.append((tid, info))
+    else:
+        for tid, info in active_map.items():
+            lbl = str(info.get("label") or "")
+            rol = str(info.get("role") or "")
+            if norm_target == "all" or norm_target in (_norm(tid), _norm(lbl), _norm(rol)):
+                targets_to_steer.append((tid, info))
+
+    if norm_target == "all" and hasattr(engine, "queue_steer"):
+        engine.queue_steer(clean_inst)
+        matched_names.append("Main Agent")
+
+    snapshot = None
+    for tid, info in targets_to_steer:
+        sub_eng = info.get("engine")
+        if sub_eng and hasattr(sub_eng, "queue_steer"):
+            sub_eng.queue_steer(clean_inst)
+        display_name = f"{info.get('label', tid)}" + (f" ({info.get('role')})" if info.get("role") and info.get("role") != info.get("label") else "")
+        matched_names.append(display_name)
+        if lock is not None and hasattr(engine, "subagent_statuses"):
+            with lock:
+                if tid in engine.subagent_statuses:
+                    logs = list(engine.subagent_statuses[tid].get("log_tail") or [])
+                    logs.append(f"[STEERED]: {clean_inst[:160]}")
+                    if len(logs) > 12:
+                        logs = logs[-12:]
+                    engine.subagent_statuses[tid]["log_tail"] = logs
+                    engine.subagent_statuses[tid]["detail"] = f"Steered: {clean_inst[:90]}"
+                    snapshot = sorted(engine.subagent_statuses.values(), key=lambda w: (w.get("swarm_id", ""), w.get("index", 0)))
+
+    if snapshot is not None:
+        cb = getattr(engine, "subagent_status_callback", None)
+        if callable(cb):
+            try:
+                cb(snapshot)
+            except Exception:
+                pass
+
+    if not matched_names:
+        return {
+            "ok": False,
+            "matched": [],
+            "message": f"No active running subagent matched '@{target.lstrip('@')}'.",
+        }
+    return {
+        "ok": True,
+        "matched": matched_names,
+        "message": f"Steered {', '.join(matched_names)}: {clean_inst}",
+    }
 
 
 def delegate_tasks(

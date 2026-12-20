@@ -105,6 +105,9 @@ class SarathiEngine:
         self._subagent_status_lock = threading.Lock()
         self.subagent_statuses: Dict[str, Dict[str, Any]] = {}
         self.subagent_status_callback: Optional[Callable[[List[Dict[str, Any]]], None]] = None
+        self._steer_lock = threading.Lock()
+        self._steer_queue: List[str] = []
+        self._active_subagent_engines: Dict[str, Dict[str, Any]] = {}
 
         os.makedirs(self.config["paths"]["skills_dir"], exist_ok=True)
         os.makedirs(self.config["paths"]["custom_tools_dir"], exist_ok=True)
@@ -521,6 +524,22 @@ class SarathiEngine:
             "reduction_pct": reduction_pct,
             "summary": summary_text
         }
+
+    def queue_steer(self, instruction: str) -> None:
+        """Queues a mid-turn steering direction to be injected on the next agent step."""
+        text = str(instruction or "").strip()
+        if not text:
+            return
+        with self._steer_lock:
+            self._steer_queue.append(text)
+
+    def _drain_steers(self) -> List[str]:
+        with self._steer_lock:
+            if not self._steer_queue:
+                return []
+            items = list(self._steer_queue)
+            self._steer_queue.clear()
+            return items
 
     def clear_session(self):
         self.conversation_history.clear()
@@ -1078,6 +1097,16 @@ class SarathiEngine:
 
         try:
             for step in range(max_iterations):
+                pending_steers = self._drain_steers()
+                if pending_steers:
+                    combined = "\n".join(f"- {s}" for s in pending_steers)
+                    self.conversation_history.append({
+                        "role": "user",
+                        "content": (
+                            f"[LIVE STEERING DIRECTION FROM USER — APPLY IMMEDIATELY TO YOUR CURRENT WORK]:\n"
+                            f"{combined}"
+                        ),
+                    })
                 # Always run TinyJuice to compress context tokens and strip whitespace before dispatching to LLM
                 from sarathi_core.tinyjuice import tiny_juice
                 optimized_messages = tiny_juice.compress_messages(self.conversation_history)

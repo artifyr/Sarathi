@@ -639,6 +639,32 @@ def cmd_subagent(engine, args: str, render_header_fn):
     else:
         console.print(f"[bold red]Unknown /swarm action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
+@commands.register("/steer", "Redirect a running subagent or active turn mid-task: /steer [@role|@name] <direction>")
+def cmd_steer(engine, args: str, render_header_fn):
+    raw = str(args or "").strip()
+    if not raw:
+        console.print("\n[bold yellow]Usage:[/] /steer [@role|@name] <direction>\nExample: /steer @executor Please validate everything before execution.\n")
+        return
+
+    target = ""
+    instruction = raw
+    if raw.startswith("@"):
+        parts = raw.split(None, 1)
+        target = parts[0]
+        instruction = parts[1].strip() if len(parts) > 1 else ""
+
+    if not instruction:
+        console.print("\n[bold yellow]Usage:[/] Provide a direction after the @target.\nExample: /steer @executor Validate all inputs first.\n")
+        return
+
+    from sarathi_core.tools import steer_subagent
+    res = steer_subagent(engine, target=target, instruction=instruction)
+    if res.get("ok"):
+        console.print(f"\n[bold green][STEER][/bold green] {res.get('message')}\n")
+    else:
+        console.print(f"\n[bold yellow][STEER][/bold yellow] {res.get('message')}\n")
+
+
 @commands.register("/plan", "Switches Sarathi to read-only Plan Mode (mutating tools disabled).")
 def cmd_plan(engine, args: str, render_header_fn):
     engine.execution_mode = "plan"
