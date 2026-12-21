@@ -268,6 +268,113 @@ def set_thinking_effort(req: ThinkingEffortRequest):
     return {"status": "ok", "thinking_effort": effort}
 
 
+class SwitchModelRequest(BaseModel):
+    session_id: Optional[str] = None
+    provider: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+def _get_provider_models(eng: SarathiEngine, prov: str) -> List[Dict[str, Any]]:
+    from sarathi_core.model_catalog import MODEL_CATALOG
+    p_low = str(prov or "local").lower()
+    if p_low in ("local", "strata", "ollama"):
+        return [{
+            "provider": p_low,
+            "model_name": eng.get_active_model_display(),
+            "raw_model": eng.model_name,
+            "tag": "Loaded",
+            "ctx_size": eng.ctx_size or 16384,
+        }]
+    target_keys = {"freellm", "nvidia"} if p_low in ("nvidia", "freellm") else {p_low}
+    items = []
+    seen = set()
+    for entry in MODEL_CATALOG:
+        if str(entry.get("provider", "")).lower() in target_keys:
+            m_name = entry.get("model_name", "")
+            if m_name and m_name not in seen:
+                seen.add(m_name)
+                items.append({
+                    "provider": p_low,
+                    "model_name": m_name,
+                    "raw_model": m_name,
+                    "tag": entry.get("tag", p_low.title()),
+                    "ctx_size": entry.get("ctx_size", 32768),
+                })
+    # Also include configured provider default model if not already in catalog
+    prov_cfg = eng.config.get("providers", {}).get("freellm" if p_low == "nvidia" else p_low, {})
+    cfg_model = prov_cfg.get("model_name")
+    if cfg_model and cfg_model not in seen:
+        items.insert(0, {
+            "provider": p_low,
+            "model_name": cfg_model,
+            "raw_model": cfg_model,
+            "tag": "Configured",
+            "ctx_size": prov_cfg.get("ctx_size", 32768),
+        })
+    return items
+
+
+@app.get("/api/models")
+def list_models_and_providers(session_id: Optional[str] = None):
+    eng = get_engine()
+    if session_id and session_id in _sessions:
+        eng = _sessions[session_id].get("engine") or eng
+    prov = str(getattr(eng, "active_provider", "local") or "local").lower()
+    is_local = prov in ("local", "strata", "ollama")
+    gen_cfg = eng.config.get("generation", {})
+    return {
+        "status": "ok",
+        "active_provider": prov,
+        "active_model": eng.get_active_model_display(),
+        "raw_model": eng.model_name,
+        "is_local": is_local,
+        "thinking_effort": str(gen_cfg.get("thinking_effort", "low") or "low").lower(),
+        "models": _get_provider_models(eng, prov),
+        "providers": [
+            {"id": "nvidia", "label": "NVIDIA NIM", "desc": "Free NVIDIA NIM models (Llama 3.3, DeepSeek R1/V3, Nemotron)"},
+            {"id": "local", "label": "Local", "desc": "Local llama-server / OpenAI-compatible endpoint"},
+            {"id": "gemini", "label": "Google Gemini", "desc": "Gemini 2.0 Flash / 1.5 Pro via Google AI"},
+            {"id": "groq", "label": "Groq", "desc": "Ultra-fast Llama 3.3 / 3.1 inference"},
+            {"id": "openrouter", "label": "OpenRouter", "desc": "460+ free & paid OpenRouter models"},
+            {"id": "grok", "label": "xAI Grok", "desc": "Grok models via x.ai"},
+            {"id": "openai", "label": "OpenAI", "desc": "GPT-4o / GPT-4o-mini"},
+            {"id": "ollama", "label": "Ollama", "desc": "Local or tunneled Ollama models"},
+        ],
+    }
+
+
+@app.post("/api/models/switch")
+def switch_model_endpoint(req: SwitchModelRequest):
+    targets = [get_engine()]
+    if req.session_id and req.session_id in _sessions:
+        s_eng = _sessions[req.session_id].get("engine")
+        if s_eng and s_eng not in targets:
+            targets.append(s_eng)
+
+    target_prov = str(req.provider or targets[0].active_provider or "local").strip().lower()
+    target_model = str(req.model_name or "").strip() or None
+
+    for t in targets:
+        try:
+            if req.provider:
+                t.switch_provider(target_prov, custom_model=target_model)
+            elif target_model:
+                t.set_model(model_name=target_model)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    primary = targets[0]
+    prov = str(getattr(primary, "active_provider", target_prov) or "local").lower()
+    return {
+        "status": "ok",
+        "active_provider": prov,
+        "active_model": primary.get_active_model_display(),
+        "raw_model": primary.model_name,
+        "is_local": prov in ("local", "strata", "ollama"),
+        "models": _get_provider_models(primary, prov),
+    }
+
+
 @app.get("/api/status", response_model=SystemStatusResponse)
 def get_system_status():
     eng = get_engine()

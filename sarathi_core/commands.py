@@ -313,7 +313,7 @@ def cmd_model(engine, args: str, render_header_fn):
     first_arg = parts[0]
     second_arg = parts[1] if len(parts) > 1 else None
 
-    if first_arg.lower() in providers:
+    if first_arg.lower() in providers or (first_arg.lower() == "nvidia" and "freellm" in providers):
         try:
             msg = engine.switch_provider(first_arg.lower(), custom_model=second_arg)
             render_header_fn(engine)

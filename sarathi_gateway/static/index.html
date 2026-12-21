@@ -606,6 +606,39 @@
             display: block;
         }
 
+        @keyframes thinkingPulse {
+            0%, 100% { opacity: 0.45; }
+            50% { opacity: 1; }
+        }
+
+        @keyframes thinkingDotBounce {
+            0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+            40% { opacity: 1; transform: translateY(-2px); }
+        }
+
+        .thinking-indicator-toggle {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.78rem;
+            color: var(--text-secondary);
+            padding: 2px 0;
+            animation: thinkingPulse 1.8s ease-in-out infinite;
+        }
+
+        .thinking-indicator-toggle svg {
+            width: 14px;
+            height: 14px;
+            color: var(--accent-amber);
+        }
+
+        .thinking-dots span {
+            display: inline-block;
+            animation: thinkingDotBounce 1.4s infinite ease-in-out both;
+        }
+        .thinking-dots span:nth-child(2) { animation-delay: 0.16s; }
+        .thinking-dots span:nth-child(3) { animation-delay: 0.32s; }
+
         /* Assistant Markdown Body */
         .message-body {
             line-height: 1.68;
@@ -928,7 +961,7 @@
             position: absolute;
             bottom: calc(100% + 10px);
             right: 0;
-            width: 232px;
+            width: 268px;
             background: #1e1f24;
             border: 1px solid rgba(255, 255, 255, 0.1);
             border-radius: 16px;
@@ -943,6 +976,73 @@
         .thinking-popover.open {
             display: flex;
         }
+
+        .thinking-models-list {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            max-height: 240px;
+            overflow-y: auto;
+        }
+
+        .thinking-divider {
+            height: 1px;
+            background: rgba(255, 255, 255, 0.08);
+            margin: 6px 6px;
+        }
+
+        .thinking-submenu-wrap {
+            position: relative;
+        }
+
+        .thinking-submenu-trigger {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            padding: 8px 10px;
+            border-radius: 10px;
+            border: none;
+            background: rgba(255, 255, 255, 0.04);
+            color: #e3e3e8;
+            font-size: 0.8rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.12s ease;
+        }
+
+        .thinking-submenu-trigger:hover {
+            background: rgba(255, 255, 255, 0.09);
+        }
+
+        .thinking-submenu {
+            position: absolute;
+            right: calc(100% + 8px);
+            bottom: -4px;
+            width: 212px;
+            background: #1e1f24;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 14px;
+            padding: 6px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+            display: none;
+            flex-direction: column;
+            gap: 2px;
+            z-index: 1210;
+        }
+
+        .thinking-submenu-wrap:hover .thinking-submenu,
+        .thinking-submenu-wrap.sub-open .thinking-submenu {
+            display: flex;
+        }
+
+        body.light-theme .thinking-submenu {
+            background: #ffffff;
+            border-color: rgba(0, 0, 0, 0.12);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
+        }
+        body.light-theme .thinking-divider { background: rgba(0, 0, 0, 0.08); }
+        body.light-theme .thinking-submenu-trigger { background: rgba(0, 0, 0, 0.04); color: #18181b; }
 
         .thinking-popover-title {
             font-size: 0.68rem;
@@ -3293,40 +3393,10 @@
                         </button>
                     </div>
 
-                    <!-- Right: Model Badge with Cube Icon, Thinking Popover, and Circular Send Button -->
+                    <!-- Right: Model Badge with Cube Icon, Gemini-Style Model/Thinking Popover, and Circular Send Button -->
                     <div class="right-input-controls">
                         <div class="thinking-effort-wrap" id="thinking-effort-wrap">
-                            <div class="thinking-popover" id="thinking-popover">
-                                <div class="thinking-popover-title">Thinking level</div>
-                                <button type="button" class="thinking-option" data-level="none" onclick="setThinkingEffort('none')">
-                                    <span class="thinking-option-check"></span>
-                                    <div>
-                                        <div class="thinking-option-label">None</div>
-                                        <div class="thinking-option-sub">Direct response, no thinking</div>
-                                    </div>
-                                </button>
-                                <button type="button" class="thinking-option" data-level="low" onclick="setThinkingEffort('low')">
-                                    <span class="thinking-option-check"></span>
-                                    <div>
-                                        <div class="thinking-option-label">Low</div>
-                                        <div class="thinking-option-sub">Fast and efficient</div>
-                                    </div>
-                                </button>
-                                <button type="button" class="thinking-option" data-level="medium" onclick="setThinkingEffort('medium')">
-                                    <span class="thinking-option-check"></span>
-                                    <div>
-                                        <div class="thinking-option-label">Medium</div>
-                                        <div class="thinking-option-sub">Balanced depth</div>
-                                    </div>
-                                </button>
-                                <button type="button" class="thinking-option" data-level="high" onclick="setThinkingEffort('high')">
-                                    <span class="thinking-option-check"></span>
-                                    <div>
-                                        <div class="thinking-option-label">High</div>
-                                        <div class="thinking-option-sub">Extra thorough</div>
-                                    </div>
-                                </button>
-                            </div>
+                            <div class="thinking-popover" id="thinking-popover"></div>
                             <div class="input-model-badge" id="input-model-badge" onclick="toggleThinkingPopover(event)" title="Click to change thinking level">
                                 <svg class="cube-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
@@ -3905,12 +3975,39 @@
                 btn.title = "Stop generating";
                 arrowIcon.style.display = 'none';
                 stopIcon.style.display = 'block';
+                showThinkingIndicator();
             } else {
                 btn.classList.remove('is-generating');
                 btn.title = "Send message";
                 arrowIcon.style.display = 'block';
                 stopIcon.style.display = 'none';
+                hideThinkingIndicator();
             }
+        }
+
+        function showThinkingIndicator() {
+            const container = document.getElementById('messages');
+            if (!container || document.getElementById('thinking-indicator-row')) return;
+            const row = document.createElement('div');
+            row.id = 'thinking-indicator-row';
+            row.className = 'message-row assistant-row';
+            row.innerHTML = `
+                <div class="assistant-content">
+                    <div class="thinking-indicator-toggle">
+                        <svg viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M9 18h6v-2H9v2zm3-16a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7z"></path>
+                        </svg>
+                        <span>Thinking<span class="thinking-dots"><span>.</span><span>.</span><span>.</span></span></span>
+                    </div>
+                </div>
+            `;
+            container.appendChild(row);
+            scrollBottom();
+        }
+
+        function hideThinkingIndicator() {
+            const existing = document.getElementById('thinking-indicator-row');
+            if (existing) existing.remove();
         }
 
         function handleSendOrStop() {
@@ -3958,6 +4055,7 @@
             ws.onopen = () => {
                 updateIncognitoUI();
                 fetchStatus();
+                if (typeof fetchModelCatalog === 'function') fetchModelCatalog();
                 fetchSessions();
                 if (pendingOutgoingQuery) {
                     const qToSend = pendingOutgoingQuery;
@@ -3976,6 +4074,7 @@
                 const data = JSON.parse(event.data);
 
                 if (data.type === 'token') {
+                    hideThinkingIndicator();
                     if (!currentAssistantBody) {
                         hideWelcomeSplash();
                         turnStartTime = performance.now();
@@ -4035,6 +4134,17 @@
                     }
                     setGeneratingState(false);
                     fetchStatus();
+                    if (typeof fetchModelCatalog === 'function') {
+                        fetchModelCatalog().then(() => {
+                            if (cmdText.startsWith('/model ') && !modelCatalogState.isLocal) {
+                                const pop = document.getElementById('thinking-popover');
+                                if (pop) {
+                                    renderModelSelectorPopover();
+                                    pop.classList.add('open');
+                                }
+                            }
+                        });
+                    }
                     fetchSessions();
                 } else if (data.type === 'error') {
                     hideWelcomeSplash();
@@ -4524,6 +4634,151 @@
         });
 
         let currentThinkingEffort = localStorage.getItem('sarathi_thinking_effort') || 'low';
+        let modelCatalogState = {
+            activeProvider: 'local',
+            activeModel: 'sarathi',
+            rawModel: 'sarathi',
+            isLocal: true,
+            models: [],
+            providers: [
+                { id: 'nvidia', label: 'NVIDIA NIM', desc: 'Free NVIDIA NIM models (Llama 3.3, DeepSeek R1/V3, Nemotron)' },
+                { id: 'local', label: 'Local', desc: 'Local llama-server / OpenAI-compatible endpoint' },
+                { id: 'gemini', label: 'Google Gemini', desc: 'Gemini 2.0 Flash / 1.5 Pro via Google AI' },
+                { id: 'groq', label: 'Groq', desc: 'Ultra-fast Llama 3.3 / 3.1 inference' },
+                { id: 'openrouter', label: 'OpenRouter', desc: '460+ free & paid OpenRouter models' },
+                { id: 'grok', label: 'xAI Grok', desc: 'Grok models via x.ai' },
+                { id: 'openai', label: 'OpenAI', desc: 'GPT-4o / GPT-4o-mini' },
+                { id: 'ollama', label: 'Ollama', desc: 'Local or tunneled Ollama models' },
+            ],
+        };
+
+        async function fetchModelCatalog() {
+            try {
+                const q = currentSessionId ? `?session_id=${encodeURIComponent(currentSessionId)}` : '';
+                const res = await fetch(`/api/models${q}`);
+                if (!res.ok) return;
+                const data = await res.json();
+                modelCatalogState.activeProvider = data.active_provider || 'local';
+                modelCatalogState.activeModel = data.active_model || activeModelName || 'sarathi';
+                modelCatalogState.rawModel = data.raw_model || modelCatalogState.activeModel;
+                modelCatalogState.isLocal = Boolean(data.is_local);
+                if (Array.isArray(data.models)) modelCatalogState.models = data.models;
+                if (Array.isArray(data.providers) && data.providers.length) modelCatalogState.providers = data.providers;
+                const nameEl = document.getElementById('box-model-name');
+                if (nameEl && modelCatalogState.activeModel) nameEl.innerText = modelCatalogState.activeModel;
+                renderModelSelectorPopover();
+            } catch (e) {}
+        }
+
+        async function switchActiveModel(provider, modelName) {
+            const pop = document.getElementById('thinking-popover');
+            if (pop) pop.classList.remove('open');
+            try {
+                const res = await fetch('/api/models/switch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        session_id: currentSessionId,
+                        provider: provider,
+                        model_name: modelName,
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    if (typeof showToast === 'function') showToast(`✕ ${data.detail || 'Failed to switch model'}`);
+                    return;
+                }
+                modelCatalogState.activeProvider = data.active_provider || provider;
+                modelCatalogState.activeModel = data.active_model || modelName;
+                modelCatalogState.rawModel = data.raw_model || modelName;
+                modelCatalogState.isLocal = Boolean(data.is_local);
+                if (Array.isArray(data.models)) modelCatalogState.models = data.models;
+                activeModelName = modelCatalogState.activeModel;
+                const nameEl = document.getElementById('box-model-name');
+                if (nameEl) nameEl.innerText = activeModelName;
+                renderModelSelectorPopover();
+                if (typeof showToast === 'function') showToast(`✓ Switched to ${activeModelName} (${modelCatalogState.activeProvider})`);
+            } catch (e) {
+                if (typeof showToast === 'function') showToast('✕ Failed to switch model');
+            }
+        }
+
+        function _thinkingOptionsHtml(norm) {
+            const opts = [
+                { lvl: 'none', label: 'None', sub: 'Direct response, no thinking' },
+                { lvl: 'low', label: 'Low', sub: 'Fast and efficient' },
+                { lvl: 'medium', label: 'Medium', sub: 'Balanced depth' },
+                { lvl: 'high', label: 'High', sub: 'Extra thorough' },
+            ];
+            return opts.map(o => `
+                <button type="button" class="thinking-option ${o.lvl === norm ? 'active' : ''}" data-level="${o.lvl}" onclick="setThinkingEffort('${o.lvl}')">
+                    <span class="thinking-option-check">${o.lvl === norm ? '✓' : ''}</span>
+                    <div>
+                        <div class="thinking-option-label">${o.label}</div>
+                        <div class="thinking-option-sub">${o.sub}</div>
+                    </div>
+                </button>
+            `).join('');
+        }
+
+        function renderModelSelectorPopover() {
+            const pop = document.getElementById('thinking-popover');
+            if (!pop) return;
+            const norm = ['none', 'low', 'medium', 'high'].includes(String(currentThinkingEffort).toLowerCase())
+                ? String(currentThinkingEffort).toLowerCase()
+                : 'low';
+
+            if (modelCatalogState.isLocal) {
+                const loadedName = modelCatalogState.activeModel || activeModelName || 'Local Model';
+                pop.innerHTML = `
+                    <div class="thinking-popover-title">Loaded Local Model</div>
+                    <div class="thinking-option active" style="cursor:default;">
+                        <span class="thinking-option-check">✓</span>
+                        <div style="min-width:0;">
+                            <div class="thinking-option-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(loadedName)}</div>
+                            <div class="thinking-option-sub">${escapeHtml(modelCatalogState.activeProvider)} · active</div>
+                        </div>
+                    </div>
+                    <div class="thinking-divider"></div>
+                    <div class="thinking-popover-title">Thinking level</div>
+                    ${_thinkingOptionsHtml(norm)}
+                `;
+                return;
+            }
+
+            const models = Array.isArray(modelCatalogState.models) && modelCatalogState.models.length
+                ? modelCatalogState.models
+                : [{ provider: modelCatalogState.activeProvider, model_name: modelCatalogState.activeModel, raw_model: modelCatalogState.rawModel, tag: 'Active' }];
+
+            const modelsHtml = models.map(m => {
+                const isAct = m.raw_model === modelCatalogState.rawModel || m.model_name === modelCatalogState.activeModel;
+                return `
+                    <button type="button" class="thinking-option ${isAct ? 'active' : ''}" onclick="switchActiveModel('${escapeHtml(m.provider || modelCatalogState.activeProvider)}', '${escapeHtml(m.raw_model || m.model_name)}')">
+                        <span class="thinking-option-check">${isAct ? '✓' : ''}</span>
+                        <div style="min-width:0;">
+                            <div class="thinking-option-label" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(m.model_name)}</div>
+                            <div class="thinking-option-sub">${escapeHtml(m.tag || m.provider || '')}${m.ctx_size ? ` · ${Math.round(m.ctx_size / 1024)}k ctx` : ''}</div>
+                        </div>
+                    </button>
+                `;
+            }).join('');
+
+            const labelMap = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' };
+            pop.innerHTML = `
+                <div class="thinking-popover-title">${escapeHtml(modelCatalogState.activeProvider.toUpperCase())} Models</div>
+                <div class="thinking-models-list">${modelsHtml}</div>
+                <div class="thinking-divider"></div>
+                <div class="thinking-submenu-wrap" id="thinking-submenu-wrap">
+                    <button type="button" class="thinking-submenu-trigger" onclick="event.stopPropagation();document.getElementById('thinking-submenu-wrap')?.classList.toggle('sub-open');">
+                        <span>Thinking level · ${labelMap[norm]}</span>
+                        <span>▸</span>
+                    </button>
+                    <div class="thinking-submenu">
+                        ${_thinkingOptionsHtml(norm)}
+                    </div>
+                </div>
+            `;
+        }
 
         function renderThinkingEffortUI(level) {
             const norm = ['none', 'low', 'medium', 'high'].includes(String(level).toLowerCase())
@@ -4535,20 +4790,19 @@
             if (pill) pill.textContent = `· ${labelMap[norm]}`;
             const bulb = document.getElementById('badge-lightbulb');
             if (bulb) bulb.style.opacity = norm === 'none' ? '0.35' : '1';
-            document.querySelectorAll('#thinking-popover .thinking-option').forEach(btn => {
-                const active = btn.dataset.level === norm;
-                btn.classList.toggle('active', active);
-                const chk = btn.querySelector('.thinking-option-check');
-                if (chk) chk.textContent = active ? '✓' : '';
-            });
+            renderModelSelectorPopover();
         }
 
-        function toggleThinkingPopover(ev) {
+        async function toggleThinkingPopover(ev) {
             if (ev) ev.stopPropagation();
             const pop = document.getElementById('thinking-popover');
             if (!pop) return;
-            renderThinkingEffortUI(currentThinkingEffort);
-            pop.classList.toggle('open');
+            const willOpen = !pop.classList.contains('open');
+            if (willOpen) {
+                await fetchModelCatalog();
+                renderModelSelectorPopover();
+            }
+            pop.classList.toggle('open', willOpen);
         }
 
         async function setThinkingEffort(level) {
@@ -5080,6 +5334,45 @@
             const val = inputField.value;
             const cursor = typeof inputField.selectionStart === 'number' ? inputField.selectionStart : val.length;
             const beforeCursor = val.slice(0, cursor);
+            // Subcommand autocomplete for `/model <provider>` and `/effort <level>`
+            const modelSubMatch = beforeCursor.match(/(?:^|[\s\n])(\/model\s+([a-zA-Z0-9_-]*))$/i);
+            const effortSubMatch = !modelSubMatch ? beforeCursor.match(/(?:^|[\s\n])(\/effort\s+([a-zA-Z0-9_-]*))$/i) : null;
+
+            if (modelSubMatch) {
+                const fullToken = modelSubMatch[1];
+                const subQuery = (modelSubMatch[2] || '').toLowerCase();
+                const tokenStart = cursor - fullToken.length;
+                const provs = (modelCatalogState && Array.isArray(modelCatalogState.providers)) ? modelCatalogState.providers : [];
+                filteredCommands = provs
+                    .filter(p => !subQuery || p.id.toLowerCase().includes(subQuery) || p.label.toLowerCase().includes(subQuery))
+                    .map(p => ({ cmd: `/model ${p.id}`, desc: `${p.label} — ${p.desc}` }));
+                if (filteredCommands.length > 0) {
+                    activeSlashRange = { start: tokenStart, end: cursor };
+                    renderSlashMenu();
+                    slashPopup.classList.add('visible');
+                    return;
+                }
+            } else if (effortSubMatch) {
+                const fullToken = effortSubMatch[1];
+                const subQuery = (effortSubMatch[2] || '').toLowerCase();
+                const tokenStart = cursor - fullToken.length;
+                const levels = [
+                    { id: 'none', desc: 'Direct response, no thinking' },
+                    { id: 'low', desc: 'Fast and efficient (default)' },
+                    { id: 'medium', desc: 'Balanced reasoning depth' },
+                    { id: 'high', desc: 'Extra thorough' },
+                ];
+                filteredCommands = levels
+                    .filter(l => !subQuery || l.id.includes(subQuery))
+                    .map(l => ({ cmd: `/effort ${l.id}`, desc: l.desc }));
+                if (filteredCommands.length > 0) {
+                    activeSlashRange = { start: tokenStart, end: cursor };
+                    renderSlashMenu();
+                    slashPopup.classList.add('visible');
+                    return;
+                }
+            }
+
             // Match a /command or @mention token at start of input or immediately after whitespace/newline
             const slashMatch = beforeCursor.match(/(?:^|[\s\n])(\/[a-zA-Z0-9_-]*)$/);
             const mentionMatch = !slashMatch ? beforeCursor.match(/(?:^|[\s\n])(@[a-zA-Z0-9_-]*)$/) : null;

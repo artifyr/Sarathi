@@ -254,13 +254,16 @@ class SarathiEngine:
         )
 
     def switch_provider(self, provider_name: str, custom_model: Optional[str] = None) -> str:
-        """Switches between configured providers (e.g. local, openrouter, groq, openai) in config.yaml."""
+        """Switches between configured providers (e.g. local, nvidia, openrouter, groq, openai) in config.yaml."""
         providers = self.config.get("providers", {})
-        if provider_name.lower() not in providers:
+        prov_key = provider_name.lower()
+        if prov_key == "nvidia" and "nvidia" not in providers and "freellm" in providers:
+            prov_key = "freellm"
+        if prov_key not in providers:
             available = ", ".join(providers.keys())
             raise ValueError(f"Unknown provider '{provider_name}'. Available presets: {available}")
 
-        prov = providers[provider_name.lower()]
+        prov = providers[prov_key]
         model = custom_model or prov.get("model_name", self.model_name)
         base_url = prov.get("base_url", self.base_url)
         api_key = prov.get("api_key", "not-needed")
@@ -318,7 +321,7 @@ class SarathiEngine:
         self.register_tool("web_search", "Executes web search via Firecrawl API with zero-config DuckDuckGo fallback.", WebSearchInput, lambda **kw: firecrawl_web_search(self, **kw))
         self.register_tool("browse_page", "Fetches an HTTP/HTTPS URL, strips noise/ads, and extracts clean markdown/text content.", BrowsePageInput, lambda **kw: browse_page(self, **kw))
         self.register_tool("delegate_task", "Delegates an isolated objective or research sub-task to a background subagent (optionally using a dedicated subagent model or provider).", DelegateTaskInput, lambda **kw: delegate_task(self, **kw))
-        self.register_tool("delegate_tasks", "Executes multiple isolated subagent tasks concurrently across specified models/providers, with optional git worktree isolation. If 'goal' is provided without explicit worker roles/labels, defaults to a Manager subagent that divides work, assigns random names, waits for all workers to finish, and reviews the final output.", DelegateTasksInput, lambda **kw: delegate_tasks(self, **kw))
+        self.register_tool("delegate_tasks", "Executes multiple isolated subagent tasks concurrently across specified models/providers, with optional git worktree isolation. If 'goal' is provided without explicit worker roles/labels, defaults to a Manager subagent that divides work, assigns roles, waits for all workers to finish, and reviews the final output.", DelegateTasksInput, lambda **kw: delegate_tasks(self, **kw))
         self.register_tool("execute_code", "Executes Python code in an isolated temporary directory with timeout, scrubbed environment, and TinyJuice output compression.", ExecuteCodeInput, lambda **kw: execute_code(self, **kw))
         self.register_tool("list_skills", "Lists all saved markdown skill workflows.", ListSkillsInput, lambda **kw: list_skills(self, **kw))
         self.register_tool("read_skill", "Reads a specific markdown skill workflow on demand.", ReadSkillInput, lambda **kw: read_skill(self, **kw))
