@@ -125,14 +125,18 @@ class SarathiEngine:
         return raw_key
 
     def _format_model_name(self, raw_id: str) -> str:
-        """Formats file paths or model ids into a clean human-readable name."""
+        """Formats local file paths into a clean name while preserving cloud org/model IDs."""
         if not raw_id:
             return raw_id
-        base = os.path.basename(raw_id)
-        for ext in [".gguf", ".bin", ".safetensors"]:
-            if base.lower().endswith(ext):
-                base = base[:-len(ext)]
-        return base
+        lower = raw_id.lower()
+        is_local_file = ("\\" in raw_id) or any(lower.endswith(ext) for ext in [".gguf", ".bin", ".safetensors"])
+        if is_local_file:
+            base = os.path.basename(raw_id)
+            for ext in [".gguf", ".bin", ".safetensors"]:
+                if base.lower().endswith(ext):
+                    base = base[:-len(ext)]
+            return base
+        return raw_id
 
     def refresh_dynamic_context_size(self):
         """Dynamically detects active context size (n_ctx) from running server."""
@@ -198,11 +202,11 @@ class SarathiEngine:
                         return clean_name
                 return "no model found"
             else:
+                if self.model_name:
+                    return self.model_name
                 model_list = self.client.models.list(timeout=1.5)
                 if model_list and model_list.data:
                     return self._format_model_name(model_list.data[0].id)
-                elif self.model_name:
-                    return self.model_name
         except Exception:
             return "no model found"
         return "no model found"
