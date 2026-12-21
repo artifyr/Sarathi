@@ -639,6 +639,47 @@ def cmd_subagent(engine, args: str, render_header_fn):
     else:
         console.print(f"[bold red]Unknown /swarm action '{subcmd}'. Use: status, model, provider, reset, run[/bold red]")
 
+@commands.register("/findskill", "Search & install agentskills.io skills: /findskill <query> | /findskill install <source>")
+def cmd_findskill(engine, args: str, render_header_fn):
+    raw = str(args or "").strip()
+    parts = [p.strip() for p in raw.split() if p.strip()]
+    from sarathi_core.tools import find_skills, install_skill_from_source
+
+    if parts and parts[0].lower() in ("install", "add"):
+        if len(parts) < 2:
+            console.print("\n[bold yellow]Usage:[/] /findskill install <skill-name | owner/repo[@skill] | SKILL.md URL>\n")
+            return
+        src = parts[1]
+        custom_name = parts[2] if len(parts) > 2 else None
+        res = install_skill_from_source(engine, source=src, skill_name=custom_name)
+        if res.startswith("Installed"):
+            console.print(f"\n[bold green][OK][/bold green] {res}\n")
+        else:
+            console.print(f"\n[bold red]{res}[/bold red]\n")
+        return
+
+    results = find_skills(engine, query=raw)
+    local_items = results.get("local", [])
+    remote_items = results.get("remote", [])
+
+    if not local_items and not remote_items:
+        console.print(f"\n[yellow]No matching skills found for '{raw}'. Try `/findskill install <owner/repo>` or a raw SKILL.md URL.[/yellow]\n")
+        return
+
+    if local_items:
+        console.print("\n[bold cyan]Installed Local Skills:[/bold cyan]")
+        for item in local_items:
+            console.print(f"  - [bold green]{item['name']}[/bold green]: {item['description']}")
+
+    if remote_items:
+        console.print("\n[bold cyan]agentskills.io Registry & GitHub Matches:[/bold cyan]")
+        for item in remote_items:
+            console.print(f"  - [bold yellow]{item['name']}[/bold yellow] ([dim]{item['source']}[/dim]): {item['description']}")
+        console.print("\n[dim]Install any skill with:[/] /findskill install <name | owner/repo[@skill] | url>\n")
+    else:
+        console.print()
+
+
 @commands.register("/effort", "Set or inspect model thinking effort: /effort [none|low|medium|high]")
 def cmd_effort(engine, args: str, render_header_fn):
     level = str(args or "").strip().lower()

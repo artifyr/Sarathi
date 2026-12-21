@@ -374,6 +374,154 @@ def read_skill(engine, skill_name: str) -> str:
     with open(valid_path, "r", encoding="utf-8", errors="replace") as f:
         return f"--- SKILL PROCEDURE: {valid_path.stem} ---\n" + f.read()
 
+
+_AGENTSKILLS_CURATED_CATALOG: List[Dict[str, str]] = [
+    {"name": "skill-creator", "source": "anthropics/skills@skill-creator", "raw_url": "https://raw.githubusercontent.com/anthropics/skills/main/skills/skill-creator/SKILL.md", "description": "Guide for creating effective agentskills.io skills"},
+    {"name": "mcp-builder", "source": "anthropics/skills@mcp-builder", "raw_url": "https://raw.githubusercontent.com/anthropics/skills/main/skills/mcp-builder/SKILL.md", "description": "Build high-quality MCP servers for LLM tool integration"},
+    {"name": "webapp-testing", "source": "anthropics/skills@webapp-testing", "raw_url": "https://raw.githubusercontent.com/anthropics/skills/main/skills/webapp-testing/SKILL.md", "description": "Playwright-based testing and verification for local web apps"},
+    {"name": "frontend-design", "source": "anthropics/skills@frontend-design", "raw_url": "https://raw.githubusercontent.com/anthropics/skills/main/skills/frontend-design/SKILL.md", "description": "Create distinctive, production-grade frontend interfaces"},
+    {"name": "react-best-practices", "source": "vercel-labs/agent-skills@react-best-practices", "raw_url": "https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/react-best-practices/SKILL.md", "description": "React and Next.js performance optimization guidelines"},
+    {"name": "web-design-guidelines", "source": "vercel-labs/agent-skills@web-design-guidelines", "raw_url": "https://raw.githubusercontent.com/vercel-labs/agent-skills/main/skills/web-design-guidelines/SKILL.md", "description": "UI, accessibility, and UX review against web design standards"},
+]
+
+
+def find_skills(engine, query: str = "") -> Dict[str, Any]:
+    """
+    Searches local skills and agentskills.io-compatible registries (curated + GitHub) for matching skills.
+    """
+    import json
+    import urllib.parse
+    import urllib.request
+
+    q_clean = str(query or "").strip().lower()
+    local_matches: List[Dict[str, str]] = []
+    remote_matches: List[Dict[str, str]] = []
+
+    # 1. Search local sarathi_memory/skills/*.md
+    skills_dir = Path(engine.config.get("paths", {}).get("skills_dir", "./sarathi_memory/skills"))
+    if skills_dir.exists():
+        for p in sorted(skills_dir.glob("*.md")):
+            try:
+                raw = p.read_text(encoding="utf-8", errors="replace")
+                meta = parse_skill_frontmatter(raw, fallback_name=p.stem)
+                name = meta.get("name", p.stem)
+                desc = meta.get("description", "")
+                if not q_clean or q_clean in name.lower() or q_clean in desc.lower():
+                    local_matches.append({"name": name, "description": desc, "source": f"local:{p.name}"})
+            except Exception:
+                pass
+
+    # 2. Search curated agentskills.io index
+    seen_sources = set()
+    for item in _AGENTSKILLS_CURATED_CATALOG:
+        if not q_clean or q_clean in item["name"].lower() or q_clean in item["description"].lower():
+            remote_matches.append(dict(item))
+            seen_sources.add(item["raw_url"])
+
+    # 3. Live GitHub agentskills.io repository search (graceful fallback if offline/rate-limited)
+    if q_clean:
+        try:
+            api_q = urllib.parse.quote(f"SKILL.md {q_clean} in:name,description,readme")
+            url = f"https://api.github.com/search/repositories?q={api_q}&per_page=5"
+            req = urllib.request.Request(url, headers={"User-Agent": "Sarathi-AgentSkills/1.0", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for repo in (payload.get("items") or [])[:5]:
+                full_name = repo.get("full_name", "")
+                branch = repo.get("default_branch") or "main"
+                raw_url = f"https://raw.githubusercontent.com/{full_name}/{branch}/SKILL.md"
+                if full_name and raw_url not in seen_sources:
+                    seen_sources.add(raw_url)
+                    remote_matches.append({
+                        "name": repo.get("name", full_name.split("/")[-1]),
+                        "source": full_name,
+                        "raw_url": raw_url,
+                        "description": str(repo.get("description") or "GitHub agentskills.io skill").strip()[:120],
+                    })
+        except Exception:
+            pass
+
+    return {"local": local_matches, "remote": remote_matches}
+
+
+def install_skill_from_source(engine, source: str, skill_name: Optional[str] = None) -> str:
+    """
+    Fetches an agentskills.io SKILL.md from a curated ID, owner/repo[@skill], or URL
+    and installs it into sarathi_memory/skills/<name>.md with path-traversal protection.
+    """
+    import re
+    import urllib.request
+
+    src = str(source or "").strip()
+    if not src:
+        return "Error: Provide a skill name, owner/repo[@skill], or SKILL.md URL."
+
+    # Resolve curated catalog alias first
+    curated = next(
+        (c for c in _AGENTSKILLS_CURATED_CATALOG if src.lower() in (c["name"].lower(), c["source"].lower())),
+        None,
+    )
+    candidate_urls: List[str] = []
+    inferred_name = skill_name
+
+    if curated:
+        candidate_urls.append(curated["raw_url"])
+        inferred_name = inferred_name or curated["name"]
+    elif src.startswith("http://") or src.startswith("https://"):
+        url = src
+        if "github.com/" in url and "/blob/" in url:
+            url = url.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
+        candidate_urls.append(url)
+    elif "/" in src:
+        repo_part, _, sub_skill = src.partition("@")
+        repo_part = repo_part.strip("/")
+        if sub_skill:
+            sub_clean = sub_skill.strip().strip("/")
+            inferred_name = inferred_name or sub_clean
+            for br in ("main", "master"):
+                candidate_urls.append(f"https://raw.githubusercontent.com/{repo_part}/{br}/skills/{sub_clean}/SKILL.md")
+                candidate_urls.append(f"https://raw.githubusercontent.com/{repo_part}/{br}/{sub_clean}/SKILL.md")
+        else:
+            inferred_name = inferred_name or repo_part.split("/")[-1]
+            for br in ("main", "master"):
+                candidate_urls.append(f"https://raw.githubusercontent.com/{repo_part}/{br}/SKILL.md")
+    else:
+        return f"Error: Skill '{src}' not found in curated agentskills.io index. Pass owner/repo[@skill] or a raw SKILL.md URL."
+
+    raw_content = None
+    fetched_url = ""
+    for u in candidate_urls:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "Sarathi-AgentSkills/1.0"})
+            with urllib.request.urlopen(req, timeout=6.0) as resp:
+                raw_content = resp.read().decode("utf-8", errors="replace")
+                fetched_url = u
+                break
+        except Exception:
+            continue
+
+    if not raw_content or not raw_content.strip():
+        return f"Error: Could not download SKILL.md from '{src}'."
+
+    parsed = parse_skill_frontmatter(raw_content, fallback_name=inferred_name or "imported-skill")
+    final_raw_name = (skill_name or parsed.get("name") or inferred_name or "imported-skill").strip().lower()
+    final_name = re.sub(r"[^a-z0-9_-]+", "-", final_raw_name).strip("-") or "imported-skill"
+    body = parsed.get("body") or raw_content
+    desc = parsed.get("description") or f"Imported from {src}"
+
+    try:
+        target_path = _resolve_skill_path(engine, final_name)
+        valid_path = engine.guardrail.validate_path(str(target_path), write_mode=True)
+    except Exception as e:
+        return f"Error: {e}"
+
+    os.makedirs(valid_path.parent, exist_ok=True)
+    _create_backup(engine, valid_path)
+    formatted = _format_skill_markdown(valid_path.stem, body, description=desc)
+    with open(valid_path, "w", encoding="utf-8") as f:
+        f.write(formatted)
+    return f"Installed skill '{valid_path.stem}' from {fetched_url or src} -> {valid_path}"
+
 def create_dynamic_tool(engine, tool_name: str, description: str, python_code: str) -> str:
     tool_file = os.path.join(engine.config["paths"]["custom_tools_dir"], f"{tool_name}.py")
     valid_path = engine.guardrail.validate_path(tool_file, write_mode=True)
