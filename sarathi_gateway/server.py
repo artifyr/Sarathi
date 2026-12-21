@@ -345,6 +345,8 @@ def list_models_and_providers(session_id: Optional[str] = None):
 
 @app.post("/api/models/switch")
 def switch_model_endpoint(req: SwitchModelRequest):
+    from sarathi_core.model_catalog import MODEL_CATALOG
+
     targets = [get_engine()]
     if req.session_id and req.session_id in _sessions:
         s_eng = _sessions[req.session_id].get("engine")
@@ -357,7 +359,25 @@ def switch_model_endpoint(req: SwitchModelRequest):
     for t in targets:
         try:
             if req.provider:
-                t.switch_provider(target_prov, custom_model=target_model)
+                providers_cfg = t.config.get("providers", {})
+                cfg_key = "freellm" if target_prov == "nvidia" and "nvidia" not in providers_cfg and "freellm" in providers_cfg else target_prov
+                if cfg_key in providers_cfg:
+                    t.switch_provider(target_prov, custom_model=target_model)
+                else:
+                    # Fallback to first matching catalog entry when provider is not in config.yaml
+                    lookup_keys = {"freellm", "nvidia"} if target_prov in ("nvidia", "freellm") else {target_prov}
+                    cat_entry = next((m for m in MODEL_CATALOG if str(m.get("provider", "")).lower() in lookup_keys), None)
+                    if not cat_entry:
+                        raise ValueError(f"Unknown provider '{target_prov}'.")
+                    raw_key = cat_entry.get("api_key", "not-needed")
+                    resolved_key = t._resolve_api_key(raw_key)
+                    t.set_model(
+                        model_name=target_model or cat_entry["model_name"],
+                        base_url=cat_entry["base_url"],
+                        api_key=resolved_key,
+                        ctx_size=cat_entry.get("ctx_size", 32768),
+                        provider_name=target_prov,
+                    )
             elif target_model:
                 t.set_model(model_name=target_model)
         except Exception as e:

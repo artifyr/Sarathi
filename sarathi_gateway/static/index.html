@@ -4670,18 +4670,17 @@
             } catch (e) {}
         }
 
-        async function switchActiveModel(provider, modelName) {
+        async function switchActiveModel(provider, modelName = null, openPopoverAfter = false) {
             const pop = document.getElementById('thinking-popover');
-            if (pop) pop.classList.remove('open');
+            if (pop && !openPopoverAfter) pop.classList.remove('open');
             try {
+                const payload = { session_id: currentSessionId };
+                if (provider) payload.provider = provider;
+                if (modelName) payload.model_name = modelName;
                 const res = await fetch('/api/models/switch', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        session_id: currentSessionId,
-                        provider: provider,
-                        model_name: modelName,
-                    }),
+                    body: JSON.stringify(payload),
                 });
                 const data = await res.json();
                 if (!res.ok) {
@@ -4697,7 +4696,9 @@
                 const nameEl = document.getElementById('box-model-name');
                 if (nameEl) nameEl.innerText = activeModelName;
                 renderModelSelectorPopover();
-                if (typeof showToast === 'function') showToast(`✓ Switched to ${activeModelName} (${modelCatalogState.activeProvider})`);
+                if (openPopoverAfter && !modelCatalogState.isLocal && pop) {
+                    pop.classList.add('open');
+                }
             } catch (e) {
                 if (typeof showToast === 'function') showToast('✕ Failed to switch model');
             }
@@ -4873,6 +4874,40 @@
                     input.style.height = 'auto';
                 }
                 sendSteerCommand(text);
+                return;
+            }
+
+            if (text && /^\/model(?:\s+.*)?$/i.test(text)) {
+                if (customQuery === null) {
+                    input.value = '';
+                    input.style.height = 'auto';
+                }
+                const parts = text.trim().split(/\s+/).slice(1);
+                if (parts.length === 0) {
+                    const pop = document.getElementById('thinking-popover');
+                    if (pop && !pop.classList.contains('open')) {
+                        toggleThinkingPopover();
+                    }
+                    return;
+                }
+                const provArg = parts[0];
+                const modelArg = parts.length > 1 ? parts.slice(1).join(' ') : null;
+                switchActiveModel(provArg, modelArg, true);
+                return;
+            }
+
+            if (text && /^\/effort(?:\s+.*)?$/i.test(text)) {
+                if (customQuery === null) {
+                    input.value = '';
+                    input.style.height = 'auto';
+                }
+                const parts = text.trim().split(/\s+/).slice(1);
+                if (parts.length === 0) {
+                    const pop = document.getElementById('thinking-popover');
+                    if (pop && !pop.classList.contains('open')) toggleThinkingPopover();
+                    return;
+                }
+                setThinkingEffort(parts[0]);
                 return;
             }
             
