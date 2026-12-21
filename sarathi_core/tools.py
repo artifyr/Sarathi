@@ -96,7 +96,7 @@ class DelegateTasksInput(BaseModel):
     goal: Optional[str] = Field(default=None, validation_alias=AliasChoices("goal", "objective", "prompt", "task"), description="High-level task objective when delegating to the default Manager subagent without pre-defined worker roles.")
     max_workers: int = Field(default=4, ge=1, le=8, description="Maximum number of concurrent subagents (default 4).")
     worktree: bool = Field(default=False, description="When True inside a git repo, isolate each subagent in its own temporary git worktree.")
-    manager: Optional[bool] = Field(default=None, description="When True (or omitted when no worker roles/labels are defined), the default Manager subagent divides work, assigns random names, waits for completion, and reviews before final output.")
+    manager: Optional[bool] = Field(default=None, description="When True (or omitted when no worker roles/labels are defined), the default Manager subagent divides work, assigns roles, waits for completion, and reviews before final output.")
 
 class ExecuteCodeInput(BaseModel):
     code: str = Field(validation_alias=AliasChoices("code", "script", "python_code"), description="Python source code to execute inside an isolated temporary directory.")
@@ -1351,7 +1351,7 @@ def _run_manager_swarm(
 ) -> str:
     """
     Default Manager subagent orchestrator when no roles are defined:
-    1. Manager analyzes the goal, picks the number of agents needed, divides work, and has the LLM assign random names.
+    1. Manager analyzes the goal, picks the number of agents needed, divides work, and assigns concise roles.
     2. Dispatches all named worker subagents concurrently and waits until ALL finish.
     3. Manager reviews all completed worker outputs against checks (remediating once if needed) and emits the final verified work.
     """
@@ -1375,7 +1375,7 @@ def _run_manager_swarm(
         manager_id,
         "Manager",
         "running",
-        "Planning work & assigning random subagent names...",
+        "Planning work & assigning subagent roles...",
         swarm_id=swarm_id,
         index=1,
         role="Manager",
@@ -1730,7 +1730,7 @@ def delegate_tasks(
     """
     Executes multiple subagent tasks concurrently via ThreadPoolExecutor.
     If no explicit worker roles/labels are defined (or `manager=True` / `goal` is provided without `tasks`),
-    routes through the default Manager subagent which divides work, assigns random names, waits for all
+    routes through the default Manager subagent which divides work, assigns roles, waits for all
     workers to finish, and reviews the combined output before delivering the final result.
     """
     import subprocess
